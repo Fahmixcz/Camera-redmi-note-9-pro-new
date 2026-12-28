@@ -93,3 +93,11 @@ jobs:
         with:
           name: smoke
           path: shots
+      - name: Publish screenshots
+        if: always()
+        run: |
+          cd shots
+          git init -q -b ci-screenshots
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit -qm "Smoke run $GITHUB_RUN_NUMBER"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" ci-screenshots
