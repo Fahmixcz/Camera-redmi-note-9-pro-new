@@ -5,7 +5,7 @@ mkdir -p shots
 
 trap 'adb logcat -d > shots/logcat.txt; adb exec-out screencap -p > shots/last.png' EXIT
 
-tap() {
+find_center() {
   local bounds
   for _ in 1 2 3 4 5; do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
@@ -13,7 +13,7 @@ tap() {
       grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1 || true)
     if [ -n "$bounds" ]; then
       read -r x1 y1 x2 y2 <<<"$(echo "$bounds" | grep -oE '[0-9]+' | tr '\n' ' ')"
-      adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+      cx=$(((x1 + x2) / 2)) cy=$(((y1 + y2) / 2))
       return
     fi
     sleep 2
@@ -21,6 +21,8 @@ tap() {
   echo "Not on screen: $1" >&2
   return 1
 }
+
+tap() { find_center "$1" && adb shell input tap $cx $cy; }
 
 shot() { sleep 3; adb exec-out screencap -p > "shots/$1.png"; }
 
@@ -40,7 +42,10 @@ shot pro-theme; alive
 tap Shutter; sleep 8
 [ "$(media jpg)" -ge 1 ]; alive
 
-tap PRO; shot pro-mode; alive
+tap PRO; tap ISO; find_center 'ISO Auto'
+adb shell input swipe $((cx + 200)) $((y2 - 20)) $((cx - 200)) $((y2 - 20)) 600
+shot pro-mode; alive
+if find_center 'ISO Auto' 2>/dev/null; then echo "ISO dial did not move" >&2; exit 1; fi
 
 tap VIDEO; sleep 4
 tap Shutter; sleep 6; shot recording
@@ -48,6 +53,22 @@ tap Shutter; sleep 6
 [ "$(media mp4)" -ge 1 ]; alive
 
 tap PHOTO; tap 'Pro \| iOS'; shot ios-theme; alive
+
+tap '▲'; tap '16:9'; tap 'Teal-Amber'; shot ios-drawer; tap '▼'
+tap Shutter; sleep 10
+[ "$(media jpg)" -ge 2 ]; alive
+
+tap Flip; sleep 4; shot front; tap Shutter; sleep 10
+[ "$(media jpg)" -ge 3 ]; alive
+tap Flip; sleep 4
+
+tap JPG; sleep 3
+if find_center RAW 2>/dev/null; then
+  tap Shutter; sleep 12
+  [ "$(media dng)" -ge 1 ]; alive
+else
+  echo "RAW not offered by this emulator camera"
+fi
 
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb shell am start -W -n $pkg/.MainActivity; shot resumed; alive

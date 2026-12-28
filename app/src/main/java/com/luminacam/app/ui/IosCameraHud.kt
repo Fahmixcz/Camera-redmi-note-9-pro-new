@@ -110,7 +110,7 @@ private fun Drawer(state: UiState, viewModel: CameraViewModel) {
 
 @Composable
 private fun LensCapsule(state: UiState, viewModel: CameraViewModel) {
-    Row(Modifier.clip(CircleShape).background(Palette.Black.copy(alpha = 0.45f)).padding(4.dp)) {
+    Row(Modifier.clip(CircleShape).background(Palette.Surface.copy(alpha = 0.85f)).padding(4.dp)) {
         val options = listOf(
             LensKind.ULTRAWIDE to 1f, LensKind.MAIN to 1f, LensKind.MAIN to 2f, LensKind.MACRO to 1f,
         ).filter { (kind, _) -> state.lenses.any { it.kind == kind } }
