@@ -41,7 +41,15 @@ fun FocusReticle(
         val (x, y) = point ?: return@BoxWithConstraints
         val left = maxWidth * x - 36.dp
         val top = maxHeight * y - 36.dp
-        Canvas(Modifier.offset(left, top).size(72.dp)) { drawRect(color, style = Stroke(1.5.dp.toPx())) }
+        Canvas(Modifier.offset(left, top).size(72.dp)) {
+            val width = 1.dp.toPx()
+            val tick = 6.dp.toPx()
+            drawRect(color, style = Stroke(width))
+            drawLine(color, Offset(center.x, 0f), Offset(center.x, tick), width)
+            drawLine(color, Offset(center.x, size.height), Offset(center.x, size.height - tick), width)
+            drawLine(color, Offset(0f, center.y), Offset(tick, center.y), width)
+            drawLine(color, Offset(size.width, center.y), Offset(size.width - tick, center.y), width)
+        }
         if (onEv == null) return@BoxWithConstraints
         Canvas(
             Modifier.offset(left + 76.dp, top - 24.dp).size(32.dp, 120.dp).pointerInput(Unit) {

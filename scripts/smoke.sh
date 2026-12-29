@@ -38,6 +38,7 @@ adb logcat -c
 adb shell am start -W -n $pkg/.MainActivity
 sleep 10
 shot ios-default; alive
+adb shell input tap 540 900; shot focus; alive
 
 tap Shutter; sleep 8
 [ "$(media jpg)" -ge 1 ]; alive

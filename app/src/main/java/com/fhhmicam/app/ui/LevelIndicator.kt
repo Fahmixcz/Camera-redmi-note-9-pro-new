@@ -18,13 +18,12 @@ fun LevelIndicator(tilt: StateFlow<Float?>, accent: Color) {
     Canvas(Modifier.fillMaxSize()) {
         val angle = degrees ?: return@Canvas
         val level = angle == 0f
-        rotate(-angle) {
-            drawLine(
-                if (level) accent else Palette.Text.copy(alpha = 0.6f),
-                Offset(center.x - 56.dp.toPx(), center.y),
-                Offset(center.x + 56.dp.toPx(), center.y),
-                if (level) 2.dp.toPx() else 1.dp.toPx(),
-            )
-        }
+        val color = if (level) accent else Palette.Text.copy(alpha = 0.8f)
+        val width = if (level) 2.dp.toPx() else 1.dp.toPx()
+        fun line(from: Float, to: Float) =
+            drawLine(color, Offset(center.x + from.dp.toPx(), center.y), Offset(center.x + to.dp.toPx(), center.y), width)
+        line(-92f, -68f)
+        line(68f, 92f)
+        rotate(-angle) { line(-62f, 62f) }
     }
 }
