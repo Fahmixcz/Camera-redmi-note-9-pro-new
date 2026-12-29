@@ -29,6 +29,7 @@ uniform sampler2D uTexture;
 uniform int uProfile;
 uniform bool uPeaking;
 uniform float uZebra;
+uniform bool uFalseColor;
 uniform float uTime;
 uniform vec2 uTexel;
 in vec2 vUv;
@@ -51,7 +52,21 @@ vec3 grade(vec3 c) {
         vec3 lifted = log2(c * 7.0 + 1.0) / 3.0 * 0.82 + 0.08;
         return mix(vec3(luma(lifted)), lifted, 0.85);
     }
+    if (uProfile == 5) return mix(c, c * c * (3.0 - 2.0 * c), 0.6);
+    if (uProfile == 6) return mix(vec3(l), c, 1.35);
+    if (uProfile == 7) return c * vec3(1.07, 1.01, 0.90);
+    if (uProfile == 8) return c * vec3(0.92, 1.0, 1.08);
     return c;
+}
+
+vec3 exposureMap(float l) {
+    if (l < 0.03) return vec3(0.35, 0.0, 0.5);
+    if (l < 0.10) return vec3(0.0, 0.25, 0.9);
+    if (l > 0.97) return vec3(0.9, 0.0, 0.0);
+    if (l > 0.90) return vec3(1.0, 0.85, 0.0);
+    if (l > 0.38 && l < 0.45) return vec3(0.1, 0.7, 0.2);
+    if (l > 0.52 && l < 0.58) return vec3(1.0, 0.55, 0.65);
+    return vec3(l);
 }
 
 float at(float x, float y) { return luma(texture(uTexture, vUv + vec2(x, y) * uTexel).rgb); }
@@ -69,6 +84,7 @@ void main() {
     if (uZebra > 0.0 && luma(source) > uZebra && mod(gl_FragCoord.x + gl_FragCoord.y - uTime * 30.0, 16.0) < 8.0) {
         result = vec3(0.0);
     }
+    if (uFalseColor) result = exposureMap(luma(source));
     color = vec4(result, 1.0);
 }
 """

@@ -32,11 +32,15 @@ enum class Accent(val label: String, val argb: Long) {
     MINT("Mint", 0xFF66E3B5),
 }
 
+enum class GlassDensity(val label: String, val tint: Float) { CRYSTAL("Crystal", 0.45f), LIQUID("Liquid", 0.62f), FROST("Frost", 0.8f) }
+
 enum class Zebra(val label: String, val threshold: Float) { OFF("Off", 0f), IRE70("70%", 0.70f), IRE95("95%", 0.95f) }
 
 data class Prefs(
     val ios: Boolean = true,
     val accent: Accent = Accent.YELLOW,
+    val glass: GlassDensity = GlassDensity.LIQUID,
+    val falseColor: Boolean = false,
     val grid: GridMode = GridMode.OFF,
     val level: Boolean = true,
     val histogram: Boolean = false,
@@ -65,6 +69,8 @@ data class Prefs(
 
 private val IOS = booleanPreferencesKey("ios_theme")
 private val ACCENT = stringPreferencesKey("accent")
+private val DENSITY = stringPreferencesKey("glass_density")
+private val FALSE_COLOR = booleanPreferencesKey("false_color")
 private val GRID = stringPreferencesKey("grid")
 private val LEVEL = booleanPreferencesKey("level")
 private val HISTOGRAM = booleanPreferencesKey("histogram")
@@ -101,6 +107,8 @@ class SettingsStore(private val context: Context) {
         return Prefs(
             ios = p[IOS] ?: d.ios,
             accent = p.enum(ACCENT, d.accent),
+            glass = p.enum(DENSITY, d.glass),
+            falseColor = p[FALSE_COLOR] ?: d.falseColor,
             grid = p.enum(GRID, d.grid),
             level = p[LEVEL] ?: d.level,
             histogram = p[HISTOGRAM] ?: d.histogram,
@@ -132,6 +140,8 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit {
             it[IOS] = prefs.ios
             it[ACCENT] = prefs.accent.name
+            it[DENSITY] = prefs.glass.name
+            it[FALSE_COLOR] = prefs.falseColor
             it[GRID] = prefs.grid.name
             it[LEVEL] = prefs.level
             it[HISTOGRAM] = prefs.histogram

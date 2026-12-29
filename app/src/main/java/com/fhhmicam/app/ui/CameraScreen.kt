@@ -48,7 +48,7 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
     val prefs = state.prefs
     var settings by rememberSaveable { mutableStateOf(false) }
     val style = if (prefs.ios) {
-        Style(Color(prefs.accent.argb), IosStyle.font, IosStyle.shape, IosStyle.glass)
+        Style(Color(prefs.accent.argb), IosStyle.font, IosStyle.shape, prefs.glass.tint)
     } else {
         ProStyle
     }

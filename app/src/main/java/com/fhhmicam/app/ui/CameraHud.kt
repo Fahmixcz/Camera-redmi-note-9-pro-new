@@ -165,7 +165,7 @@ private fun TopBar(
                 Chip(prefs.format.label, prefs.format.ordinal > 0, viewModel::cycleFormat)
             }
             Chip(if (prefs.ios) "Glass" else "Pro", false) { viewModel.setPrefs(prefs.copy(ios = !prefs.ios)) }
-            IconChip(R.drawable.ic_more, "Setelan", false, onSettings, size = 36.dp)
+            IconChip(R.drawable.ic_settings, "Setelan", false, onSettings, size = 36.dp)
         }
     }
 }
@@ -198,6 +198,7 @@ private fun ControlSheet(state: UiState, viewModel: CameraViewModel, onSettings:
             Chip("Zebra ${prefs.zebra.label}", prefs.zebra != Zebra.OFF) {
                 set(prefs.copy(zebra = Zebra.entries.next(prefs.zebra)))
             }
+            Chip("False color", prefs.falseColor) { set(prefs.copy(falseColor = !prefs.falseColor)) }
             Chip("Bingkai film", prefs.cinemaFrame) { set(prefs.copy(cinemaFrame = !prefs.cinemaFrame)) }
             if (state.mode.video) {
                 Chip("Stabilisasi", prefs.stabilize) { set(prefs.copy(stabilize = !prefs.stabilize)) }
@@ -242,7 +243,7 @@ private fun FilterStrip(state: UiState, viewModel: CameraViewModel) {
 @Composable
 private fun Setting(name: String, options: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Label(name, Palette.Dim, Modifier.width(52.dp), size = 12)
+        Label(name, Palette.Faded, Modifier.width(52.dp), size = 12)
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),

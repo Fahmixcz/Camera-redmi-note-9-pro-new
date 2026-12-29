@@ -27,6 +27,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     @Volatile var profile = ColorProfile.NATURAL
     @Volatile var peaking = false
     @Volatile var zebra = 0f
+    @Volatile var falseColor = false
     @Volatile var wantThumbnails = false
     @Volatile var onSurfaceReady: ((SurfaceTexture) -> Unit)? = null
     val histogram = MutableStateFlow(FloatArray(BINS))
@@ -168,6 +169,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1i(grade.uniform("uProfile"), look.ordinal)
         GLES30.glUniform1i(grade.uniform("uPeaking"), if (overlays && peaking) 1 else 0)
         GLES30.glUniform1f(grade.uniform("uZebra"), if (overlays) zebra else 0f)
+        GLES30.glUniform1i(grade.uniform("uFalseColor"), if (overlays && falseColor) 1 else 0)
         GLES30.glUniform1f(grade.uniform("uTime"), (System.nanoTime() % 100_000_000_000L) / 1e9f)
         GLES30.glUniform2f(grade.uniform("uTexel"), 1.5f / width, 1.5f / height)
         grade.drawQuad()

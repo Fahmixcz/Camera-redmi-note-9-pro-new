@@ -59,6 +59,7 @@ tap FOTO; tap Glass; shot pro-theme; alive
 tap Pro
 
 tap Kontrol; tap '16:9'; tap 'Teal-Amber'; shot drawer; tap Kontrol
+tap Kontrol; tap 'False color'; shot false-color; tap 'False color'; tap Kontrol
 tap Setelan; shot settings; tap 'Tambah info waktu di foto'; tap Selesai; alive
 before=$(media jpg)
 tap Rana; sleep 10; shot watermark

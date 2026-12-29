@@ -72,16 +72,18 @@ object Palette {
     val Border = Color(0xFF262626)
     val Text = Color(0xFFF5F5F4)
     val Dim = Color(0xFFA3A3A3)
+    val Faded = Color(0xCCF5F5F4)
     val Amber = Color(0xFFD97706)
     val Yellow = Color(0xFFFFD60A)
     val Red = Color(0xFFFF3B30)
     val Glass = Color(0xFF1C1C1E)
 }
 
-class Style(val accent: Color, val font: FontFamily, val shape: Shape, val glass: Boolean)
+/** [tint] is the glass opacity; null draws flat panels. */
+class Style(val accent: Color, val font: FontFamily, val shape: Shape, val tint: Float?)
 
-val ProStyle = Style(Palette.Amber, FontFamily.Monospace, RoundedCornerShape(6.dp), glass = false)
-val IosStyle = Style(Palette.Yellow, FontFamily.Default, CircleShape, glass = true)
+val ProStyle = Style(Palette.Amber, FontFamily.Monospace, RoundedCornerShape(6.dp), tint = null)
+val IosStyle = Style(Palette.Yellow, FontFamily.Default, CircleShape, tint = 0.62f)
 
 val LocalStyle = staticCompositionLocalOf { IosStyle }
 
@@ -104,13 +106,13 @@ fun <T> List<T>.next(current: T) = this[(indexOf(current) + 1) % size]
 @Composable
 fun Modifier.glass(shape: Shape): Modifier {
     val style = LocalStyle.current
-    val rim = if (style.glass) {
+    val rim = if (style.tint != null) {
         Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f)))
     } else {
         SolidColor(Palette.Border)
     }
     // No backdrop blur behind the GL surface, so the tint is denser than true glass to stay legible.
-    val fill = if (style.glass) Palette.Glass.copy(alpha = 0.55f) else Palette.Surface.copy(alpha = 0.88f)
+    val fill = style.tint?.let { Palette.Glass.copy(alpha = it) } ?: Palette.Surface.copy(alpha = 0.88f)
     return clip(shape).background(fill).border(0.75.dp, rim, shape)
 }
 

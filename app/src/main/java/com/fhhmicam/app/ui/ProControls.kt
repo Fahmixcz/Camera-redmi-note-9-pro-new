@@ -129,7 +129,7 @@ private fun ParamDials(state: UiState, viewModel: CameraViewModel, params: List<
                 Modifier.clickable { selected = it }.padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Label(it.label, Palette.Dim, size = 11)
+                Label(it.label, Palette.Faded, size = 11)
                 Label(value, if (it == param) LocalStyle.current.accent else Palette.Text)
             }
         }

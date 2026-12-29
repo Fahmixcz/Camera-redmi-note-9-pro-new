@@ -84,6 +84,7 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
         }
         Section("Tampilan") {
             Choice("Tema", if (prefs.ios) "Liquid Glass" else "Elegant Pro") { onPrefs(prefs.copy(ios = !prefs.ios)) }
+            Choice("Kepadatan kaca", prefs.glass.label) { onPrefs(prefs.copy(glass = GlassDensity.entries.next(prefs.glass))) }
             Choice("Warna", prefs.accent.label) { onPrefs(prefs.copy(accent = Accent.entries.next(prefs.accent))) }
         }
         Section("Diagnostik lensa") {

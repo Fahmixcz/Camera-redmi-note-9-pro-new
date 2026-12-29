@@ -50,6 +50,10 @@ enum class ColorProfile(val label: String) {
     CINE("Teal-Amber"),
     CHROME("Chrome"),
     LOG("Flat Log"),
+    RICH("Kontras"),
+    VIVID("Vibrant"),
+    WARM("Hangat"),
+    COOL("Dingin"),
 }
 
 enum class LensKind(val label: String) { ULTRAWIDE("0.6x"), MAIN("1x"), MACRO("Macro"), FRONT("Front") }

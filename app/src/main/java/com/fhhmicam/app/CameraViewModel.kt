@@ -319,6 +319,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val s = state.value
         renderer.profile = s.prefs.profile
         renderer.zebra = s.prefs.zebra.threshold
+        renderer.falseColor = s.prefs.falseColor
         renderer.peaking = s.prefs.peaking || s.manualFocusActive || s.mode == CaptureMode.MACRO
         renderer.requestRender()
         val surface = surface ?: return
