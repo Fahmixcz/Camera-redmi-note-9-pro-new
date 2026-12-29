@@ -1,20 +1,23 @@
 package com.fhhmicam.app.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fhhmicam.app.CameraViewModel
 import com.fhhmicam.app.UiState
 import com.fhhmicam.app.camera.CaptureMode
-import com.fhhmicam.app.camera.VideoSpec
 import com.fhhmicam.app.camera.shutterLabel
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -33,21 +36,24 @@ private enum class Param(val label: String) { SHUTTER("SS"), ISO("ISO"), FOCUS("
 /** Shooting controls for PRO, MACRO and VIDEO, shared by both themes. */
 @Composable
 fun ModeControls(state: UiState, viewModel: CameraViewModel) {
-    if (state.mode !in listOf(CaptureMode.VIDEO, CaptureMode.PRO, CaptureMode.MACRO)) return
+    val controlled = listOf(CaptureMode.VIDEO, CaptureMode.TIMELAPSE, CaptureMode.PRO, CaptureMode.MACRO)
+    if (state.mode !in controlled) return
     Column(
-        Modifier.background(Palette.Black.copy(alpha = 0.55f)).padding(vertical = 8.dp),
+        Modifier.padding(horizontal = 8.dp).glass(RoundedCornerShape(20.dp)).padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when (state.mode) {
-            CaptureMode.VIDEO -> {
-                ChipRow {
-                    VideoSpec.entries.forEach {
-                        Chip(it.label, it == state.videoSpec) { viewModel.setVideoSpec(it) }
+            CaptureMode.VIDEO -> ChipRow {
+                listOf(0, 15, 30, 60).forEach { seconds ->
+                    Chip(if (seconds == 0) "Bebas" else "${seconds}s", state.prefs.videoLimitSeconds == seconds) {
+                        viewModel.setPrefs(state.prefs.copy(videoLimitSeconds = seconds))
                     }
                 }
-                ChipRow {
-                    listOf(30, 60, 100).forEach {
-                        Chip("$it Mbps", it == state.bitrateMbps) { viewModel.setBitrate(it) }
+            }
+            CaptureMode.TIMELAPSE -> ChipRow {
+                listOf(500, 1000, 2000, 5000, 10_000, 30_000, 60_000).forEach { millis ->
+                    Chip(if (millis < 1000) "0.5s" else "${millis / 1000}s", state.prefs.lapseMillis == millis) {
+                        viewModel.setPrefs(state.prefs.copy(lapseMillis = millis))
                     }
                 }
             }
@@ -110,7 +116,24 @@ private fun ParamDials(state: UiState, viewModel: CameraViewModel, params: List<
             }
         }
     }
-    ChipRow { params.forEach { Chip(it.label, it == param) { selected = it } } }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        params.forEach {
+            val value = when (it) {
+                Param.SHUTTER -> manual.shutterNs?.let(::shutterLabel)
+                Param.ISO -> manual.iso?.toString()
+                Param.FOCUS -> manual.focusDiopters?.let { d -> "%.1f".format(d) }
+                Param.WB -> manual.kelvin?.let { k -> "${k}K" }
+                Param.EV -> "%+.1f".format(manual.ev)
+            } ?: "Auto"
+            Column(
+                Modifier.clickable { selected = it }.padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Label(it.label, Palette.Dim, size = 11)
+                Label(value, if (it == param) LocalStyle.current.accent else Palette.Text)
+            }
+        }
+    }
 }
 
 @Composable

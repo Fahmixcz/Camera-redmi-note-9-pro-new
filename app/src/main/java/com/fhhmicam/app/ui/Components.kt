@@ -38,8 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,7 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object Palette {
     val Black = Color(0xFF000000)
@@ -69,12 +75,13 @@ object Palette {
     val Amber = Color(0xFFD97706)
     val Yellow = Color(0xFFFFD60A)
     val Red = Color(0xFFFF3B30)
+    val Glass = Color(0xFF1C1C1E)
 }
 
-class Style(val accent: Color, val font: FontFamily, val shape: Shape)
+class Style(val accent: Color, val font: FontFamily, val shape: Shape, val glass: Boolean)
 
-val ProStyle = Style(Palette.Amber, FontFamily.Monospace, RoundedCornerShape(6.dp))
-val IosStyle = Style(Palette.Yellow, FontFamily.Default, CircleShape)
+val ProStyle = Style(Palette.Amber, FontFamily.Monospace, RoundedCornerShape(6.dp), glass = false)
+val IosStyle = Style(Palette.Yellow, FontFamily.Default, CircleShape, glass = true)
 
 val LocalStyle = staticCompositionLocalOf { IosStyle }
 
@@ -91,18 +98,36 @@ fun Label(text: String, color: Color = Palette.Text, modifier: Modifier = Modifi
     BasicText(text, modifier, style)
 }
 
+fun <T> List<T>.next(current: T) = this[(indexOf(current) + 1) % size]
+
+/** Frosted surface with a top-lit rim in the glass theme, a flat bordered panel in the pro theme. */
+@Composable
+fun Modifier.glass(shape: Shape): Modifier {
+    val style = LocalStyle.current
+    val rim = if (style.glass) {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f)))
+    } else {
+        SolidColor(Palette.Border)
+    }
+    // No backdrop blur behind the GL surface, so the tint is denser than true glass to stay legible.
+    val fill = if (style.glass) Palette.Glass.copy(alpha = 0.55f) else Palette.Surface.copy(alpha = 0.88f)
+    return clip(shape).background(fill).border(0.75.dp, rim, shape)
+}
+
 @Composable
 fun Chip(text: String, active: Boolean, onClick: () -> Unit) {
     val style = LocalStyle.current
+    val haptics = LocalHapticFeedback.current
     Box(
         Modifier
-            .heightIn(min = 36.dp)
-            .widthIn(min = 44.dp)
-            .clip(style.shape)
-            .background(Palette.Surface.copy(alpha = 0.85f))
-            .border(1.dp, if (active) style.accent else Palette.Border, style.shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .heightIn(min = 34.dp)
+            .widthIn(min = 40.dp)
+            .glass(style.shape)
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Label(text, if (active) style.accent else Palette.Text, size = 12) }
 }
@@ -110,7 +135,7 @@ fun Chip(text: String, active: Boolean, onClick: () -> Unit) {
 @Composable
 fun IconChip(icon: Int, description: String, active: Boolean, onClick: () -> Unit, size: Dp = 40.dp) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(Palette.Surface.copy(alpha = 0.85f))
+        Modifier.size(size).glass(CircleShape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
@@ -148,7 +173,7 @@ fun Dial(name: String, labels: List<String>, index: Int, onIndex: (Int) -> Unit)
     ) {
         Label("$name ${labels[index]}", accent)
         Canvas(
-            Modifier.fillMaxWidth().height(34.dp).pointerInput(labels.size) {
+            Modifier.fillMaxWidth().height(40.dp).clipToBounds().pointerInput(labels.size) {
                 var travel = 0f
                 detectHorizontalDragGestures(onDragStart = { travel = 0f }) { _, delta ->
                     travel -= delta
@@ -160,15 +185,18 @@ fun Dial(name: String, labels: List<String>, index: Int, onIndex: (Int) -> Unit)
                 }
             },
         ) {
-            val step = 14.dp.toPx()
+            // Stops ride an arc wider than the screen, like a lens barrel seen head on.
+            val radius = size.width * 0.9f
             labels.indices.forEach {
-                val x = size.width / 2 + (it - index) * step
-                if (x in 0f..size.width) {
-                    val length = size.height * if (it % 5 == 0) 0.7f else 0.4f
-                    drawLine(Palette.Dim, Offset(x, size.height - length), Offset(x, size.height), 1.dp.toPx())
-                }
+                val angle = (it - index) * 14.dp.toPx() / radius
+                if (abs(angle) > 0.62f) return@forEach
+                val x = size.width / 2 + radius * sin(angle)
+                val y = 2.dp.toPx() + radius * (1 - cos(angle)) * 0.25f
+                val length = if (it % 5 == 0) 18.dp.toPx() else 10.dp.toPx()
+                val fade = 1f - abs(angle) / 0.7f
+                drawLine(Palette.Text.copy(alpha = fade), Offset(x, y), Offset(x, y + length), 1.dp.toPx())
             }
-            drawLine(accent, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 2.dp.toPx())
+            drawLine(accent, Offset(size.width / 2, 0f), Offset(size.width / 2, 26.dp.toPx()), 2.dp.toPx())
         }
     }
 }
@@ -184,10 +212,10 @@ fun GalleryThumbnail(media: Uri?) {
     var failed by remember(media) { mutableStateOf(false) }
     Box(
         Modifier
-            .size(52.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(Palette.Surface)
-            .border(1.dp, Palette.Border, RoundedCornerShape(8.dp))
+            .border(1.dp, Palette.Border, RoundedCornerShape(12.dp))
             .clickable(enabled = media != null) {
                 val view = Intent(Intent.ACTION_VIEW, media).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 failed = runCatching { context.startActivity(view) }.isFailure
@@ -195,7 +223,7 @@ fun GalleryThumbnail(media: Uri?) {
             .semantics { contentDescription = "Open last capture" },
         contentAlignment = Alignment.Center,
     ) {
-        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.size(52.dp), contentScale = ContentScale.Crop) }
+        bitmap?.let { Image(it.asImageBitmap(), null, Modifier.size(48.dp), contentScale = ContentScale.Crop) }
         if (failed) Label("No app", Palette.Red, size = 10)
     }
 }

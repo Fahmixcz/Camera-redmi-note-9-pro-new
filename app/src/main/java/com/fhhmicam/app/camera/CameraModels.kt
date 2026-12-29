@@ -6,25 +6,33 @@ import android.util.Range
 import android.util.Size
 
 enum class CaptureMode(val label: String, val video: Boolean = false, val frames: Int = 1) {
-    TIMELAPSE("TIME-LAPSE", video = true),
-    SLOMO("SLO-MO", video = true),
-    VIDEO("VIDEO", video = true),
-    PHOTO("PHOTO"),
     PRO("PRO"),
-    NIGHT("NIGHT", frames = 6),
-    SQUARE("SQUARE"),
-    BURST("BURST", frames = 10),
-    TRAILS("TRAILS", frames = 12),
-    MACRO("MACRO"),
+    VIDEO("VIDEO", video = true),
+    PHOTO("FOTO"),
+    NIGHT("MALAM HARI", frames = 6),
+    SLOMO("GERAK LAMBAT", video = true),
+    TIMELAPSE("SELANG WAKTU", video = true),
+    SQUARE("PERSEGI"),
+    BURST("RUNTUN", frames = 10),
+    TRAILS("JEJAK CAHAYA", frames = 12),
+    MACRO("MAKRO");
+
+    val primary get() = this <= NIGHT
 }
 
 enum class OutputFormat(val label: String) { JPG("JPG"), RAW("RAW"), RAW_JPG("RAW+J") }
 
-enum class FlashMode { OFF, AUTO, ON }
+enum class FlashMode(val label: String) { OFF("Off"), AUTO("Auto"), ON("On"), TORCH("Senter") }
+
+/** Ordinals match CameraMetadata.CONTROL_AE_ANTIBANDING_MODE_*. */
+enum class Antibanding(val label: String) { OFF("Mati"), HZ50("50 Hz"), HZ60("60 Hz"), AUTO("Otomatis") }
 
 enum class VideoSpec(val label: String, val width: Int, val height: Int, val fps: Int) {
-    UHD30("4K30", 3840, 2160, 30),
-    FHD60("1080p60", 1920, 1080, 60),
+    UHD30("4K·30", 3840, 2160, 30),
+    UHD24("4K·24", 3840, 2160, 24),
+    FHD60("1080p·60", 1920, 1080, 60),
+    FHD30("1080p·30", 1920, 1080, 30),
+    HD30("720p·30", 1280, 720, 30),
 }
 
 /** [portrait] is width / height of the viewfinder; the still crop uses its inverse. */
@@ -96,4 +104,8 @@ data class CaptureParams(
     val hdr: Boolean = false,
     val zoom: Float = 1f,
     val focusPoint: Pair<Float, Float>? = null,
+    val exposureLocked: Boolean = false,
+    val antibanding: Antibanding = Antibanding.AUTO,
+    val jpegQuality: Int = 98,
+    val stabilize: Boolean = false,
 )

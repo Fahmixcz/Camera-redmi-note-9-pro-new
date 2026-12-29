@@ -28,7 +28,7 @@ precision highp float;
 uniform sampler2D uTexture;
 uniform int uProfile;
 uniform bool uPeaking;
-uniform bool uZebra;
+uniform float uZebra;
 uniform float uTime;
 uniform vec2 uTexel;
 in vec2 vUv;
@@ -66,7 +66,7 @@ void main() {
                  - at(-1.0, -1.0) - 2.0 * at(0.0, -1.0) - at(1.0, -1.0);
         if (length(vec2(gx, gy)) > 0.45) result = vec3(0.85, 0.28, 0.05);
     }
-    if (uZebra && luma(source) > 0.95 && mod(gl_FragCoord.x + gl_FragCoord.y - uTime * 30.0, 16.0) < 8.0) {
+    if (uZebra > 0.0 && luma(source) > uZebra && mod(gl_FragCoord.x + gl_FragCoord.y - uTime * 30.0, 16.0) < 8.0) {
         result = vec3(0.0);
     }
     color = vec4(result, 1.0);

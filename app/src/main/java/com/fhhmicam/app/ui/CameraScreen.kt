@@ -2,6 +2,7 @@ package com.fhhmicam.app.ui
 
 import android.content.Context
 import android.opengl.GLSurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -14,16 +15,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -34,12 +41,17 @@ import com.fhhmicam.app.camera.Aspect
 import com.fhhmicam.app.camera.CaptureMode
 import com.fhhmicam.app.camera.GridMode
 
-/** The viewfinder sits outside both HUDs so switching theme never rebuilds the GL surface or session. */
+/** The viewfinder sits outside the HUD so switching theme never rebuilds the GL surface or session. */
 @Composable
 fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceView) {
     val state by viewModel.state.collectAsState()
-    val ios by viewModel.iosTheme.collectAsState(initial = false)
-    val style = if (ios) IosStyle else ProStyle
+    val prefs = state.prefs
+    var settings by rememberSaveable { mutableStateOf(false) }
+    val style = if (prefs.ios) {
+        Style(Color(prefs.accent.argb), IosStyle.font, IosStyle.shape, IosStyle.glass)
+    } else {
+        ProStyle
+    }
     val blink = remember { Animatable(0f) }
     LaunchedEffect(state.shots) {
         if (state.shots == 0) return@LaunchedEffect
@@ -53,19 +65,30 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
             val top = if (state.viewfinderAspect == Aspect.R1_1) 52.dp + LocalConfiguration.current.screenWidthDp.dp / 6 else 52.dp
             Box(Modifier.padding(top = top).fillMaxWidth().aspectRatio(state.viewfinderAspect.portrait).clipToBounds()) {
                 AndroidView(createView, Modifier.fillMaxSize())
-                Grid(state.grid)
-                LevelIndicator(viewModel.tilt, style.accent)
+                if (prefs.cinemaFrame) CinemaFrame()
+                Grid(prefs.grid)
+                if (prefs.level) LevelIndicator(viewModel.tilt, style.accent)
                 FocusReticle(
                     state.focusPoint, style.accent, state.manual.ev,
-                    viewModel::focusAt, viewModel::setEv, viewModel::pinch,
+                    onFocus = { x, y ->
+                        viewModel.focusAt(x, y)
+                        if (prefs.tapToCapture && !state.mode.video) viewModel.shutter()
+                    },
+                    onLock = viewModel::lockFocus,
+                    onEv = viewModel::setEv,
+                    onPinch = viewModel::pinch,
                 )
-                if (!ios || state.mode == CaptureMode.PRO) {
+                if (prefs.histogram || state.mode == CaptureMode.PRO) {
                     HistogramView(viewModel.renderer.histogram, Modifier.align(Alignment.TopEnd).padding(8.dp))
                 }
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = blink.value }.background(Palette.Black))
                 Status(state, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
             }
-            CameraHud(state, viewModel)
+            CameraHud(state, viewModel) { settings = true }
+            if (settings) {
+                BackHandler { settings = false }
+                SettingsScreen(state, viewModel::setPrefs) { settings = false }
+            }
         }
     }
 }
@@ -73,10 +96,34 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
 @Composable
 private fun Status(state: UiState, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        state.recordingSeconds?.let { Label("REC %02d:%02d".format(it / 60, it % 60), Palette.Red, bold = true) }
+        state.recordingSeconds?.let {
+            Label(
+                "%02d:%02d".format(it / 60, it % 60),
+                modifier = Modifier.background(Palette.Red, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+                bold = true,
+            )
+        }
+        if (state.exposureLocked) {
+            Label(
+                "AE/AF TERKUNCI", Palette.Black,
+                Modifier.background(LocalStyle.current.accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                size = 11,
+            )
+        }
         if (state.countdown > 0) Label("${state.countdown}", size = 56)
-        if (state.busy) Label("Saving")
-        state.message?.let { Label(it, modifier = Modifier.background(Palette.Black.copy(alpha = 0.7f)).padding(6.dp)) }
+        if (state.busy) Label("Menyimpan")
+        state.message?.let { Label(it, modifier = Modifier.glass(RoundedCornerShape(10.dp)).padding(8.dp)) }
+    }
+}
+
+@Composable
+private fun CinemaFrame() {
+    Canvas(Modifier.fillMaxSize()) {
+        val bar = (size.height - size.width / 2.39f) / 2
+        if (bar <= 0f) return@Canvas
+        val color = Palette.Black.copy(alpha = 0.7f)
+        drawRect(color, size = Size(size.width, bar))
+        drawRect(color, Offset(0f, size.height - bar), Size(size.width, bar))
     }
 }
 

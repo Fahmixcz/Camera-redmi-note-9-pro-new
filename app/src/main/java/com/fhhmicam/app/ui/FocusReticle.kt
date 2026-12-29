@@ -25,15 +25,20 @@ fun FocusReticle(
     color: Color,
     ev: Float,
     onFocus: (Float, Float) -> Unit,
+    onLock: (Float, Float) -> Unit,
     onEv: ((Float) -> Unit)?,
     onPinch: (Float) -> Unit,
 ) {
     val pinch by rememberUpdatedState(onPinch)
     val focus by rememberUpdatedState(onFocus)
+    val lock by rememberUpdatedState(onLock)
     val currentEv by rememberUpdatedState(ev)
     BoxWithConstraints(
         Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTapGestures { focus(it.x / size.width, it.y / size.height) }
+            detectTapGestures(
+                onLongPress = { lock(it.x / size.width, it.y / size.height) },
+                onTap = { focus(it.x / size.width, it.y / size.height) },
+            )
         }.pointerInput(Unit) {
             detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) pinch(zoom) }
         },

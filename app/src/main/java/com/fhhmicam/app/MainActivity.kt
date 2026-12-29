@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.fhhmicam.app.ui.CameraScreen
 import com.fhhmicam.app.ui.PermissionScreen
+import com.fhhmicam.app.ui.VolumeKey
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CameraViewModel by viewModels()
@@ -61,7 +62,28 @@ class MainActivity : ComponentActivity() {
         if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.onKeyDown(keyCode, event)
         }
-        if (event.repeatCount == 0 && granted) viewModel.shutter()
+        val state = viewModel.state.value
+        when (state.prefs.volumeKey) {
+            VolumeKey.VOLUME -> return super.onKeyDown(keyCode, event)
+            VolumeKey.ZOOM -> viewModel.pinch(if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1.15f else 1 / 1.15f)
+            else -> if (event.repeatCount == 0) event.startTracking()
+        }
+        return true
+    }
+
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
+        val state = viewModel.state.value
+        val burst = keyCode == KeyEvent.KEYCODE_VOLUME_UP && state.prefs.volumeKey == VolumeKey.SHUTTER
+        if (!burst || state.mode.video || !granted) return false
+        viewModel.shutter(burst = true)
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        val volume = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (!volume || !event.isTracking || event.isCanceled || !granted) return super.onKeyUp(keyCode, event)
+        val countdown = viewModel.state.value.prefs.volumeKey == VolumeKey.COUNTDOWN
+        viewModel.shutter(minTimer = if (countdown) 3 else 0)
         return true
     }
 

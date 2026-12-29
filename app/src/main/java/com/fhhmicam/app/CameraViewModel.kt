@@ -7,16 +7,20 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.SurfaceTexture
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraManager
+import android.media.MediaActionSound
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Size
 import android.view.Surface
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.fhhmicam.app.camera.Aspect
@@ -27,7 +31,6 @@ import com.fhhmicam.app.camera.CaptureParams
 import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.DngSaver
 import com.fhhmicam.app.camera.FlashMode
-import com.fhhmicam.app.camera.GridMode
 import com.fhhmicam.app.camera.Lens
 import com.fhhmicam.app.camera.LensKind
 import com.fhhmicam.app.camera.ManualControls
@@ -39,41 +42,46 @@ import com.fhhmicam.app.camera.captureName
 import com.fhhmicam.app.camera.pixels
 import com.fhhmicam.app.gl.CameraGLRenderer
 import com.fhhmicam.app.sensors.OrientationMonitor
-import com.fhhmicam.app.ui.ThemePreferences
+import com.fhhmicam.app.ui.Prefs
+import com.fhhmicam.app.ui.SettingsStore
+import com.fhhmicam.app.ui.next
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class UiState(
+    val prefs: Prefs = Prefs(),
     val lenses: List<Lens> = emptyList(),
     val lensKind: LensKind = LensKind.MAIN,
     val mode: CaptureMode = CaptureMode.PHOTO,
     val zoom: Float = 1f,
     val manual: ManualControls = ManualControls(),
-    val format: OutputFormat = OutputFormat.JPG,
     val flash: FlashMode = FlashMode.OFF,
     val hdr: Boolean = false,
-    val aspect: Aspect = Aspect.R4_3,
     val timerSeconds: Int = 0,
-    val grid: GridMode = GridMode.OFF,
-    val zebra: Boolean = false,
-    val profile: ColorProfile = ColorProfile.NATURAL,
-    val videoSpec: VideoSpec = VideoSpec.UHD30,
-    val bitrateMbps: Int = 60,
     val fullRes: Boolean = false,
     val focusPoint: Pair<Float, Float>? = null,
+    val exposureLocked: Boolean = false,
     val countdown: Int = 0,
     val busy: Boolean = false,
+    val progress: Float? = null,
     val recordingSeconds: Int? = null,
     val lastMedia: Uri? = null,
     val message: String? = null,
@@ -85,13 +93,13 @@ data class UiState(
         get() = when {
             mode.video -> Aspect.R16_9
             mode == CaptureMode.SQUARE -> Aspect.R1_1
-            else -> aspect
+            else -> prefs.aspect
         }
     val activeVideoSpec
         get() = when (mode) {
             CaptureMode.SLOMO -> VideoSpec.FHD60
             CaptureMode.TIMELAPSE -> VideoSpec.FHD60
-            else -> videoSpec
+            else -> prefs.videoSpec
         }
     val manualFocusActive get() = manual.focusDiopters != null && (mode == CaptureMode.PRO || mode == CaptureMode.MACRO)
 
@@ -102,12 +110,14 @@ data class UiState(
                 CaptureMode.MACRO -> ManualControls(focusDiopters = manual.focusDiopters, ev = manual.ev)
                 else -> ManualControls(ev = manual.ev)
             }
-            return CaptureParams(effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint)
+            return CaptureParams(
+                effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint, exposureLocked,
+                prefs.antibanding, prefs.jpegQuality, prefs.stabilize,
+            )
         }
 }
 
 private const val PLAYBACK_FPS = 30
-private const val TIMELAPSE_INTERVAL_NS = 500_000_000L
 
 private data class SessionConfig(val lensId: String, val preview: Size, val still: Size?, val fps: Int)
 
@@ -115,8 +125,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val context: Context get() = getApplication()
 
     val state = MutableStateFlow(UiState())
-    private val themePreferences = ThemePreferences(application)
-    val iosTheme = themePreferences.ios
+    private val settings = SettingsStore(application)
 
     val renderer = CameraGLRenderer()
     private val orientation = OrientationMonitor(application.getSystemService(SensorManager::class.java))
@@ -124,6 +133,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val manager = application.getSystemService(CameraManager::class.java)
     private val controller = Camera2Controller(manager, ::report)
     private val saver = DngSaver(application)
+    private val sound = MediaActionSound()
 
     private var surface: Surface? = null
     private var session: SessionConfig? = null
@@ -142,9 +152,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
+            val stored = settings.load()
+            state.update { it.copy(prefs = stored) }
+            launch { state.map { it.prefs }.distinctUntilChanged().drop(1).collect(settings::save) }
             val (lenses, latest) = withContext(Dispatchers.IO) { CameraLensManager(manager).probe() to latestMedia() }
             state.update { it.copy(lenses = lenses, lastMedia = latest) }
-            if (lenses.isEmpty()) report("No usable camera found")
+            if (lenses.isEmpty()) report("Kamera tidak ditemukan")
             sync()
         }
     }
@@ -162,7 +175,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         surface = null
     }
 
-    override fun onCleared() = controller.release().let { }
+    override fun onCleared() {
+        controller.release()
+        sound.release()
+    }
 
     /** Settings are frozen while a frame is in flight or the encoder is running. */
     private fun change(transform: (UiState) -> UiState) {
@@ -185,13 +201,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             else -> s.lensKind
         }
         if (mode == CaptureMode.SLOMO && s.lens?.fpsRanges?.none { it.upper >= 60 } != false) {
-            report("This lens has no 60fps stream for slow motion")
+            report("Lensa ini tidak punya aliran 60fps")
             s
         } else if (s.lenses.none { it.kind == lens }) {
-            report("${lens.label} lens is not exposed by this firmware")
+            report("Lensa ${lens.label} tidak dibuka oleh firmware")
             s
         } else {
-            s.copy(mode = mode, lensKind = lens, zoom = 1f, focusPoint = null, manual = s.manual.copy(focusDiopters = null))
+            s.copy(mode = mode, lensKind = lens, zoom = 1f, focusPoint = null, exposureLocked = false, manual = s.manual.copy(focusDiopters = null))
         }
     }
 
@@ -199,10 +215,23 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (kind == LensKind.MACRO) return setMode(CaptureMode.MACRO)
         change {
             it.copy(
-                lensKind = kind, zoom = zoom, focusPoint = null, fullRes = false,
+                lensKind = kind, zoom = zoom, focusPoint = null, exposureLocked = false, fullRes = false,
                 mode = if (it.mode == CaptureMode.MACRO) CaptureMode.PHOTO else it.mode,
                 manual = it.manual.copy(focusDiopters = null),
             )
+        }
+    }
+
+    fun focusAt(x: Float, y: Float) = adjust {
+        it.copy(focusPoint = x to y, exposureLocked = false, manual = it.manual.copy(focusDiopters = null))
+    }
+
+    /** Metering needs a moment to settle on the new point before the exposure is frozen there. */
+    fun lockFocus(x: Float, y: Float) {
+        focusAt(x, y)
+        viewModelScope.launch {
+            delay(800)
+            if (state.value.focusPoint == x to y) adjust { it.copy(exposureLocked = true) }
         }
     }
 
@@ -212,38 +241,61 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stepMode(step: Int) {
-        val next = state.value.mode.ordinal + step
-        CaptureMode.entries.getOrNull(next)?.let(::setMode)
+        val mode = state.value.mode
+        val bar = CaptureMode.entries.filter { it.primary || it == mode }
+        bar.getOrNull(bar.indexOf(mode) + step)?.let(::setMode)
     }
 
     fun setEv(ev: Float) = adjust { it.copy(manual = it.manual.copy(ev = ev)) }
-    fun focusAt(x: Float, y: Float) = adjust { it.copy(focusPoint = x to y, manual = it.manual.copy(focusDiopters = null)) }
-    fun toggleZebra() = adjust { it.copy(zebra = !it.zebra) }
-    fun setGrid(grid: GridMode) = adjust { it.copy(grid = grid) }
-    fun setProfile(profile: ColorProfile) = adjust { it.copy(profile = profile) }
-    fun cycleFlash() = adjust { it.copy(flash = FlashMode.entries[(it.flash.ordinal + 1) % FlashMode.entries.size]) }
+
+    fun cycleFlash() = adjust { it.copy(flash = FlashMode.entries.next(it.flash)) }
+
     fun toggleHdr() {
-        if (state.value.lens?.hdr != true) return report("HDR scene mode is not offered by this lens")
+        if (state.value.lens?.hdr != true) return report("Lensa ini tidak menyediakan HDR")
         adjust { it.copy(hdr = !it.hdr) }
     }
 
     fun cycleFormat() {
-        if (state.value.lens?.raw != true) return report("RAW is not offered by this lens")
-        change { it.copy(format = OutputFormat.entries[(it.format.ordinal + 1) % OutputFormat.entries.size]) }
+        val s = state.value
+        if (s.lens?.raw != true) return report("Lensa ini tidak menyediakan RAW")
+        setPrefs(s.prefs.copy(format = OutputFormat.entries.next(s.prefs.format)))
     }
 
-    fun setAspect(aspect: Aspect) = change { it.copy(aspect = aspect) }
     fun setTimer(seconds: Int) = change { it.copy(timerSeconds = seconds) }
-    fun setVideoSpec(spec: VideoSpec) = change { it.copy(videoSpec = spec) }
-    fun setBitrate(mbps: Int) = change { it.copy(bitrateMbps = mbps) }
 
     fun toggleFullRes() {
-        if (state.value.lens?.fullResSize == null) return report("64MP is not exposed to third-party apps on this firmware")
+        if (state.value.lens?.fullResSize == null) return report("Firmware ini tidak membuka 64MP untuk aplikasi lain")
         change { it.copy(fullRes = !it.fullRes) }
     }
 
-    fun toggleTheme() {
-        viewModelScope.launch { themePreferences.toggle() }
+    fun setPrefs(prefs: Prefs) {
+        val old = state.value.prefs
+        val rebuilds = prefs.aspect != old.aspect || prefs.videoSpec != old.videoSpec
+        if (rebuilds) change { it.copy(prefs = prefs) } else adjust { it.copy(prefs = prefs) }
+    }
+
+    fun wantThumbnails(wanted: Boolean) {
+        renderer.wantThumbnails = wanted
+        renderer.requestRender()
+    }
+
+    /** Grabs the graded preview frame, so it has video resolution and never interrupts the recording. */
+    fun snapshot() {
+        click()
+        state.update { it.copy(shots = it.shots + 1) }
+        renderer.snapshot { bitmap ->
+            viewModelScope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { saver.saveJpeg(captureName(), encode(bitmap, state.value.prefs.jpegQuality)) }
+                }
+                result.exceptionOrNull()?.let { report("Gagal menyimpan: ${it.message}") }
+                state.update { it.copy(lastMedia = result.getOrNull() ?: it.lastMedia) }
+            }
+        }
+    }
+
+    private fun click() {
+        if (state.value.prefs.shutterSound) sound.play(MediaActionSound.SHUTTER_CLICK)
     }
 
     private fun sessionConfig(s: UiState): SessionConfig? {
@@ -265,9 +317,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun sync() {
         val s = state.value
-        renderer.profile = s.profile
-        renderer.zebra = s.zebra
-        renderer.peaking = s.manualFocusActive || s.mode == CaptureMode.MACRO
+        renderer.profile = s.prefs.profile
+        renderer.zebra = s.prefs.zebra.threshold
+        renderer.peaking = s.prefs.peaking || s.manualFocusActive || s.mode == CaptureMode.MACRO
         renderer.requestRender()
         val surface = surface ?: return
         val config = sessionConfig(s) ?: return
@@ -280,7 +332,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun shutter() {
+    fun shutter(burst: Boolean = false, minTimer: Int = 0) {
         val s = state.value
         when {
             s.recording -> stopRecording()
@@ -291,32 +343,36 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             }
             s.mode.video -> startRecording()
             else -> countdown = viewModelScope.launch {
-                for (second in s.timerSeconds downTo 1) {
+                for (second in maxOf(s.timerSeconds, minTimer) downTo 1) {
                     state.update { it.copy(countdown = second) }
                     delay(1000)
                 }
                 state.update { it.copy(countdown = 0) }
-                takePhoto()
+                takePhoto(if (burst) CaptureMode.BURST else state.value.mode)
             }
         }
     }
 
-    private fun takePhoto() {
+    private fun takePhoto(kind: CaptureMode) {
         val s = state.value
         val lens = s.lens ?: return
         val sign = if (lens.isFront) -1 else 1
         val rotation = (lens.sensorOrientation + sign * orientation.rotation + 360) % 360
         state.update { it.copy(busy = true) }
         viewModelScope.launch {
-            val stacking = s.mode == CaptureMode.NIGHT || s.mode == CaptureMode.TRAILS
+            val stacking = kind == CaptureMode.NIGHT || kind == CaptureMode.TRAILS
             var stack: Bitmap? = null
             var first: ByteArray? = null
-            for (frame in 1..s.mode.frames) {
-                if (s.mode.frames > 1) report("${s.mode.label} $frame/${s.mode.frames}" + if (stacking) ", hold still" else "")
+            for (frame in 1..kind.frames) {
+                if (kind.frames > 1) {
+                    report("${kind.label} $frame/${kind.frames}" + if (stacking) ", tahan perangkat" else "")
+                    state.update { it.copy(progress = frame.toFloat() / kind.frames) }
+                }
+                if (frame == 1 || !stacking) click()
                 state.update { it.copy(shots = it.shots + 1) }
-                val capture = capture(if (s.mode.frames > 1) OutputFormat.JPG else s.format, rotation)
+                val capture = capture(if (kind.frames > 1) OutputFormat.JPG else s.prefs.format, rotation)
                 if (capture == null) {
-                    report("Capture failed")
+                    report("Pengambilan gagal")
                     break
                 }
                 val result = withContext(Dispatchers.IO) {
@@ -324,25 +380,28 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         if (stacking) {
                             val jpeg = capture.jpeg!!
                             if (first == null) first = jpeg
-                            stack = blend(stack, jpeg, frame, s.mode)
+                            stack = blend(stack, jpeg, frame, kind)
                             null
                         } else {
-                            save(s, lens, capture, rotation)
+                            save(s, lens, capture, rotation, kind.frames > 1)
                         }
                     }
                 }
-                result.exceptionOrNull()?.let { report("Save failed: ${it.message}") }
+                result.exceptionOrNull()?.let { report("Gagal menyimpan: ${it.message}") }
                 result.getOrNull()?.let { uri -> state.update { it.copy(lastMedia = uri) } }
                 if (result.isFailure) break
             }
             stack?.let { bitmap ->
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { saveJpeg(captureName(), encode(finish(bitmap, s)), first!!) }
+                    runCatching {
+                        val jpeg = first!!
+                        saveJpeg(captureName(), encode(finish(bitmap, s, exifRotation(jpeg)), s.prefs.jpegQuality), jpeg)
+                    }
                 }
-                result.exceptionOrNull()?.let { report("Save failed: ${it.message}") }
+                result.exceptionOrNull()?.let { report("Gagal menyimpan: ${it.message}") }
                 state.update { it.copy(lastMedia = result.getOrNull() ?: it.lastMedia) }
             }
-            state.update { it.copy(busy = false) }
+            state.update { it.copy(busy = false, progress = null) }
         }
     }
 
@@ -363,15 +422,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         return stack
     }
 
-    private fun save(s: UiState, lens: Lens, capture: StillCapture, rotation: Int): Uri? {
+    private fun save(s: UiState, lens: Lens, capture: StillCapture, rotation: Int, series: Boolean): Uri? {
         val name = captureName()
         var latest: Uri? = null
         capture.raw.use { raw ->
             if (raw != null) latest = saver.saveDng(name, lens.characteristics, capture.result, raw, rotation)
         }
         capture.jpeg?.let { latest = saveJpeg(name, process(it, s) ?: it, it) }
-        if (s.mode.frames == 1 && s.format != OutputFormat.JPG && capture.raw == null) {
-            report("RAW stream unavailable, saved JPG only")
+        if (!series && s.prefs.format != OutputFormat.JPG && capture.raw == null) {
+            report("RAW tidak tersedia, hanya JPG")
         }
         return latest
     }
@@ -382,31 +441,75 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         return uri
     }
 
-    /** Returns the cropped and graded JPEG, or null when the HAL's original should be kept as is. */
+    /** Returns the edited JPEG, or null when the HAL's original should be kept as is. */
     private fun process(jpeg: ByteArray, s: UiState): ByteArray? {
-        if (s.profile == ColorProfile.NATURAL && s.viewfinderAspect == Aspect.R4_3) return null
+        val prefs = s.prefs
+        val untouched = prefs.profile == ColorProfile.NATURAL && s.viewfinderAspect == Aspect.R4_3 &&
+            !s.mirrored && watermark(prefs).isEmpty()
+        if (untouched) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         // Three 32-bit copies of a 64 MP frame do not fit in the app heap.
         if (bounds.outWidth.toLong() * bounds.outHeight > 40_000_000) {
-            report("64MP saved without crop or colour profile")
+            report("64MP disimpan tanpa potong, cermin, filter, atau watermark")
             return null
         }
-        return encode(finish(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size), s))
+        val source = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+        return encode(finish(source, s, exifRotation(jpeg)), prefs.jpegQuality)
     }
 
-    private fun finish(source: Bitmap, s: UiState): Bitmap {
+    /** Degrees still needed to stand the pixels upright; some HALs rotate the pixels and report 0. */
+    private fun exifRotation(jpeg: ByteArray) = ExifInterface(ByteArrayInputStream(jpeg)).rotationDegrees
+
+    private fun finish(source: Bitmap, s: UiState, rotation: Int): Bitmap {
         val portrait = s.viewfinderAspect.portrait
         val ratio = if (source.width >= source.height) 1 / portrait else portrait
         val width = minOf(source.width, (source.height * ratio).roundToInt())
         val height = minOf(source.height, (source.width / ratio).roundToInt())
-        val cropped = Bitmap.createBitmap(source, (source.width - width) / 2, (source.height - height) / 2, width, height)
-        if (s.profile == ColorProfile.NATURAL) return cropped
-        return renderer.gradeStill(cropped) ?: cropped.also { report("Colour profile could not be applied") }
+        // A horizontal mirror of the upright photo is vertical in pixels that are still turned by 90 or 270.
+        val flip = Matrix().apply {
+            if (s.mirrored) if (rotation % 180 == 0) setScale(-1f, 1f) else setScale(1f, -1f)
+        }
+        val cropped = Bitmap.createBitmap(
+            source, (source.width - width) / 2, (source.height - height) / 2, width, height, flip, false,
+        )
+        val graded = if (s.prefs.profile == ColorProfile.NATURAL) {
+            cropped
+        } else {
+            renderer.gradeStill(cropped) ?: cropped.also { report("Filter tidak bisa diterapkan") }
+        }
+        return stamp(graded, watermark(s.prefs), rotation)
     }
 
-    private fun encode(bitmap: Bitmap): ByteArray =
-        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 98, it) }.toByteArray()
+    private fun watermark(prefs: Prefs): String = listOfNotNull(
+        "fhhmi cam".takeIf { prefs.watermarkDevice },
+        prefs.watermarkText.trim().ifEmpty { null },
+        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date()).takeIf { prefs.watermarkTime },
+    ).joinToString("  ·  ")
+
+    private fun stamp(source: Bitmap, text: String, rotation: Int): Bitmap {
+        if (text.isEmpty()) return source
+        val output = if (source.isMutable) source else source.copy(Bitmap.Config.ARGB_8888, true)
+        val turned = rotation % 180 != 0
+        val width = if (turned) output.height else output.width
+        val height = if (turned) output.width else output.height
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = minOf(width, height) * 0.032f
+            setShadowLayer(textSize * 0.15f, 0f, 0f, Color.BLACK)
+        }
+        Canvas(output).apply {
+            translate(output.width / 2f, output.height / 2f)
+            rotate(-rotation.toFloat())
+            drawText(text, -width / 2f + paint.textSize, height / 2f - paint.textSize, paint)
+        }
+        return output
+    }
+
+    private val UiState.mirrored get() = prefs.mirrorFront && lens?.isFront == true
+
+    private fun encode(bitmap: Bitmap, quality: Int): ByteArray =
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
 
     private fun startRecording() {
         val s = state.value
@@ -417,26 +520,28 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val withAudio = !silent &&
             context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val engine = VideoRecorderEngine(context)
-        val fps = if (silent) PLAYBACK_FPS else s.videoSpec.fps
+        val fps = if (silent) PLAYBACK_FPS else s.prefs.videoSpec.fps
         runCatching {
-            engine.start(size.width, size.height, fps, s.bitrateMbps * 1_000_000, hint, withAudio)
+            engine.start(size.width, size.height, fps, s.prefs.bitrateMbps * 1_000_000, hint, withAudio, s.prefs.hevc)
         }.onSuccess { input ->
             recorder = engine
             renderer.startEncoding(
-                input, size.width, size.height, unmirror = lens.isFront,
-                intervalNs = if (s.mode == CaptureMode.TIMELAPSE) TIMELAPSE_INTERVAL_NS else 0,
+                input, size.width, size.height, unmirror = lens.isFront && !s.prefs.mirrorFront,
+                intervalNs = if (s.mode == CaptureMode.TIMELAPSE) s.prefs.lapseMillis * 1_000_000L else 0,
                 stepNs = if (silent) 1_000_000_000L / PLAYBACK_FPS else 0,
             )
-            if (size.height != s.activeVideoSpec.height) report("Recording at ${size.width}x${size.height}")
-            if (!silent && !withAudio) report("Microphone denied, recording without audio")
+            if (size.height != s.activeVideoSpec.height) report("Merekam ${size.width}x${size.height}")
+            if (!silent && !withAudio) report("Mikrofon ditolak, merekam tanpa suara")
             state.update { it.copy(recordingSeconds = 0) }
             recordingClock = viewModelScope.launch {
                 while (true) {
                     delay(1000)
                     state.update { it.copy(recordingSeconds = it.recordingSeconds?.plus(1)) }
+                    val limit = s.prefs.videoLimitSeconds
+                    if (s.mode == CaptureMode.VIDEO && limit > 0 && (state.value.recordingSeconds ?: 0) >= limit) stopRecording()
                 }
             }
-        }.onFailure { report("Recording failed: ${it.message}") }
+        }.onFailure { report("Gagal merekam: ${it.message}") }
     }
 
     private fun stopRecording() {
@@ -445,7 +550,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         recordingClock?.cancel()
         renderer.stopEncoding()
         val uri = engine.stop()
-        if (uri == null) report("Recording produced no frames")
+        if (uri == null) report("Rekaman tidak menghasilkan gambar")
         state.update { it.copy(recordingSeconds = null, lastMedia = uri ?: it.lastMedia) }
     }
 

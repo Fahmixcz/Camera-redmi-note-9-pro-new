@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
@@ -186,6 +187,18 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
             builder.set(CaptureRequest.CONTROL_SCENE_MODE, CameraMetadata.CONTROL_SCENE_MODE_HDR)
         }
 
+        val antibanding = params.antibanding.ordinal
+        val supported = lens.characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES)
+        if (supported?.contains(antibanding) == true) {
+            builder.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, antibanding)
+        }
+        if (video && params.stabilize) {
+            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        }
+        if (lens.hasFlash && params.flash == FlashMode.TORCH) {
+            builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+        }
+
         val manualExposure = lens.manualSensor && (manual.shutterNs != null || manual.iso != null)
         if (manualExposure) {
             var exposure = manual.shutterNs ?: lastExposure
@@ -205,6 +218,7 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
                 builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_SINGLE)
             }
         } else {
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, params.exposureLocked)
             if (video && lens.hasFlash && params.flash == FlashMode.ON) {
                 builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
             }
@@ -283,7 +297,7 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
         val wantsJpeg = format != OutputFormat.RAW || !wantsRaw
         pending = Pending(wantsJpeg, wantsRaw, done)
         val auto = params.manual.shutterNs == null && params.manual.iso == null
-        if (auto && lens.hasFlash && params.flash != FlashMode.OFF) {
+        if (auto && lens.hasFlash && (params.flash == FlashMode.ON || params.flash == FlashMode.AUTO)) {
             sawPrecapture = false
             precaptureFrames = 0
             onPrecaptureDone = { shoot(jpegOrientation) }
@@ -300,7 +314,7 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
             if (request.wantsJpeg) builder.addTarget(jpegReader!!.surface)
             if (request.wantsRaw) builder.addTarget(rawReader!!.surface)
             apply(builder, still = true)
-            builder.set(CaptureRequest.JPEG_QUALITY, 98.toByte())
+            builder.set(CaptureRequest.JPEG_QUALITY, params.jpegQuality.toByte())
             builder.set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation)
             session!!.capture(builder.build(), object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {

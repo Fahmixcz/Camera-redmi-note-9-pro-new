@@ -26,9 +26,11 @@ import javax.microedition.khronos.egl.EGLDisplay
 class CameraGLRenderer : GLSurfaceView.Renderer {
     @Volatile var profile = ColorProfile.NATURAL
     @Volatile var peaking = false
-    @Volatile var zebra = false
+    @Volatile var zebra = 0f
+    @Volatile var wantThumbnails = false
     @Volatile var onSurfaceReady: ((SurfaceTexture) -> Unit)? = null
     val histogram = MutableStateFlow(FloatArray(BINS))
+    val thumbnails = MutableStateFlow(emptyList<Bitmap>())
 
     private var view: GLSurfaceView? = null
     private lateinit var copy: ShaderProgram
@@ -139,7 +141,9 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         GLES30.glViewport(0, 0, viewWidth, viewHeight)
         drawGraded(target.texture, centerCrop(target), target.width, target.height, overlays = true)
 
-        if (frameCount++ % 6 == 0) updateHistogram(target)
+        if (frameCount % 6 == 0) updateHistogram(target)
+        if (wantThumbnails && frameCount % 15 == 0) updateThumbnails(target)
+        frameCount++
         encoder?.let { encode(it, target) }
     }
 
@@ -154,14 +158,16 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    private fun drawGraded(texture: Int, matrix: FloatArray, width: Int, height: Int, overlays: Boolean) {
+    private fun drawGraded(
+        texture: Int, matrix: FloatArray, width: Int, height: Int, overlays: Boolean, look: ColorProfile = profile,
+    ) {
         grade.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
         GLES30.glUniformMatrix4fv(grade.uniform("uTexMatrix"), 1, false, matrix, 0)
-        GLES30.glUniform1i(grade.uniform("uProfile"), profile.ordinal)
+        GLES30.glUniform1i(grade.uniform("uProfile"), look.ordinal)
         GLES30.glUniform1i(grade.uniform("uPeaking"), if (overlays && peaking) 1 else 0)
-        GLES30.glUniform1i(grade.uniform("uZebra"), if (overlays && zebra) 1 else 0)
+        GLES30.glUniform1f(grade.uniform("uZebra"), if (overlays) zebra else 0f)
         GLES30.glUniform1f(grade.uniform("uTime"), (System.nanoTime() % 100_000_000_000L) / 1e9f)
         GLES30.glUniform2f(grade.uniform("uTexel"), 1.5f / width, 1.5f / height)
         grade.drawQuad()
@@ -239,21 +245,42 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         onGlThread {
             val input = newTexture(GLES30.GL_TEXTURE_2D)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-            val target = Target(bitmap.width, bitmap.height)
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.framebuffer)
-            GLES30.glViewport(0, 0, bitmap.width, bitmap.height)
-            drawGraded(input, identity, bitmap.width, bitmap.height, overlays = false)
-            val buffer = ByteBuffer.allocateDirect(bitmap.width * bitmap.height * 4).order(ByteOrder.nativeOrder())
-            GLES30.glReadPixels(0, 0, bitmap.width, bitmap.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
-            if (GLES30.glGetError() == GLES30.GL_NO_ERROR) {
-                output = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
-                    .apply { copyPixelsFromBuffer(buffer) }
-            }
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            output = read(input, identity, bitmap.width, bitmap.height, profile)
             GLES30.glDeleteTextures(1, intArrayOf(input), 0)
-            target.release()
         }
         return output
+    }
+
+    fun snapshot(done: (Bitmap) -> Unit) = view?.queueEvent {
+        val source = frame ?: return@queueEvent
+        read(source.texture, flipped(1f), source.width, source.height, profile)?.let(done)
+    }
+
+    private fun updateThumbnails(source: Target) {
+        val matrix = flipped(source.width.toFloat() / source.height)
+        thumbnails.value = ColorProfile.entries.mapNotNull { read(source.texture, matrix, THUMB, THUMB, it) }
+    }
+
+    /** glReadPixels starts at the bottom row, so an FBO frame is flipped to come out upright. */
+    private fun flipped(heightShare: Float) = FloatArray(16).also {
+        Matrix.setIdentityM(it, 0)
+        Matrix.translateM(it, 0, 0.5f, 0.5f, 0f)
+        Matrix.scaleM(it, 0, 1f, -heightShare, 1f)
+        Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
+    }
+
+    private fun read(texture: Int, matrix: FloatArray, width: Int, height: Int, look: ColorProfile): Bitmap? {
+        val target = Target(width, height)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.framebuffer)
+        GLES30.glViewport(0, 0, width, height)
+        drawGraded(texture, matrix, width, height, overlays = false, look = look)
+        val buffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
+        val ok = GLES30.glGetError() == GLES30.GL_NO_ERROR
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        target.release()
+        if (!ok) return null
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(buffer) }
     }
 
     private fun onGlThread(block: () -> Unit) {
@@ -289,6 +316,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         const val BINS = 64
         const val METER_W = 64
         const val METER_H = 48
+        const val THUMB = 144
 
         fun newTexture(target: Int): Int {
             val id = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]

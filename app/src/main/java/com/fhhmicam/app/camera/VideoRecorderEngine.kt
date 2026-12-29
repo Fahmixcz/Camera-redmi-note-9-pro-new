@@ -19,7 +19,7 @@ import android.view.Surface
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 
-/** H.264 + AAC into an MP4 in MediaStore. Video frames arrive through [start]'s input surface. */
+/** H.264 or HEVC + AAC into an MP4 in MediaStore. Video frames arrive through [start]'s input surface. */
 class VideoRecorderEngine(private val context: Context) {
     private lateinit var uri: Uri
     private lateinit var file: ParcelFileDescriptor
@@ -38,7 +38,7 @@ class VideoRecorderEngine(private val context: Context) {
     private var sawKeyFrame = false
 
     @SuppressLint("MissingPermission")
-    fun start(width: Int, height: Int, fps: Int, bitrate: Int, orientationHint: Int, withAudio: Boolean): Surface {
+    fun start(width: Int, height: Int, fps: Int, bitrate: Int, orientationHint: Int, withAudio: Boolean, hevc: Boolean): Surface {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "${captureName()}.mp4")
@@ -52,10 +52,11 @@ class VideoRecorderEngine(private val context: Context) {
             muxer = MediaMuxer(file.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer.setOrientationHint(orientationHint)
 
-            video = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            val limits = video.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+            video = MediaCodec.createEncoderByType(mime)
+            val limits = video.codecInfo.getCapabilitiesForType(mime)
                 .videoCapabilities.bitrateRange
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            val format = MediaFormat.createVideoFormat(mime, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, limits.clamp(bitrate))
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
