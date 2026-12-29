@@ -2,6 +2,7 @@ package com.luminacam.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,12 +26,16 @@ fun FocusReticle(
     ev: Float,
     onFocus: (Float, Float) -> Unit,
     onEv: ((Float) -> Unit)?,
+    onPinch: (Float) -> Unit,
 ) {
+    val pinch by rememberUpdatedState(onPinch)
     val focus by rememberUpdatedState(onFocus)
     val currentEv by rememberUpdatedState(ev)
     BoxWithConstraints(
         Modifier.fillMaxSize().pointerInput(Unit) {
             detectTapGestures { focus(it.x / size.width, it.y / size.height) }
+        }.pointerInput(Unit) {
+            detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) pinch(zoom) }
         },
     ) {
         val (x, y) = point ?: return@BoxWithConstraints

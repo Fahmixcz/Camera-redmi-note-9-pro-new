@@ -6,6 +6,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.SurfaceTexture
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraManager
@@ -45,6 +49,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -71,10 +77,22 @@ data class UiState(
     val recordingSeconds: Int? = null,
     val lastMedia: Uri? = null,
     val message: String? = null,
+    val shots: Int = 0,
 ) {
     val lens get() = lenses.firstOrNull { it.kind == lensKind }
     val recording get() = recordingSeconds != null
-    val viewfinderAspect get() = if (mode == CaptureMode.VIDEO) Aspect.R16_9 else aspect
+    val viewfinderAspect
+        get() = when {
+            mode.video -> Aspect.R16_9
+            mode == CaptureMode.SQUARE -> Aspect.R1_1
+            else -> aspect
+        }
+    val activeVideoSpec
+        get() = when (mode) {
+            CaptureMode.SLOMO -> VideoSpec.FHD60
+            CaptureMode.TIMELAPSE -> VideoSpec.FHD60
+            else -> videoSpec
+        }
     val manualFocusActive get() = manual.focusDiopters != null && (mode == CaptureMode.PRO || mode == CaptureMode.MACRO)
 
     val params: CaptureParams
@@ -87,6 +105,9 @@ data class UiState(
             return CaptureParams(effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint)
         }
 }
+
+private const val PLAYBACK_FPS = 30
+private const val TIMELAPSE_INTERVAL_NS = 500_000_000L
 
 private data class SessionConfig(val lensId: String, val preview: Size, val still: Size?, val fps: Int)
 
@@ -163,7 +184,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             s.mode == CaptureMode.MACRO -> LensKind.MAIN
             else -> s.lensKind
         }
-        if (s.lenses.none { it.kind == lens }) {
+        if (mode == CaptureMode.SLOMO && s.lens?.fpsRanges?.none { it.upper >= 60 } != false) {
+            report("This lens has no 60fps stream for slow motion")
+            s
+        } else if (s.lenses.none { it.kind == lens }) {
             report("${lens.label} lens is not exposed by this firmware")
             s
         } else {
@@ -183,10 +207,19 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setManual(manual: ManualControls) = adjust { it.copy(manual = manual) }
+    fun pinch(factor: Float) = adjust {
+        it.copy(zoom = (it.zoom * factor).coerceIn(1f, minOf(8f, it.lens?.maxZoom ?: 1f).coerceAtLeast(1f)))
+    }
+
+    fun stepMode(step: Int) {
+        val next = state.value.mode.ordinal + step
+        CaptureMode.entries.getOrNull(next)?.let(::setMode)
+    }
+
     fun setEv(ev: Float) = adjust { it.copy(manual = it.manual.copy(ev = ev)) }
     fun focusAt(x: Float, y: Float) = adjust { it.copy(focusPoint = x to y, manual = it.manual.copy(focusDiopters = null)) }
     fun toggleZebra() = adjust { it.copy(zebra = !it.zebra) }
-    fun cycleGrid() = adjust { it.copy(grid = GridMode.entries[(it.grid.ordinal + 1) % GridMode.entries.size]) }
+    fun setGrid(grid: GridMode) = adjust { it.copy(grid = grid) }
     fun setProfile(profile: ColorProfile) = adjust { it.copy(profile = profile) }
     fun cycleFlash() = adjust { it.copy(flash = FlashMode.entries[(it.flash.ordinal + 1) % FlashMode.entries.size]) }
     fun toggleHdr() {
@@ -215,13 +248,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun sessionConfig(s: UiState): SessionConfig? {
         val lens = s.lens ?: return null
-        if (s.mode == CaptureMode.VIDEO) {
-            val wanted = Size(s.videoSpec.width, s.videoSpec.height)
+        if (s.mode.video) {
+            val spec = s.activeVideoSpec
+            val wanted = Size(spec.width, spec.height)
             val size = wanted.takeIf { it in lens.previewSizes } ?: previewSize(lens, 16f / 9f)
-            return SessionConfig(lens.id, size, null, s.videoSpec.fps)
+            return SessionConfig(lens.id, size, null, if (s.mode == CaptureMode.TIMELAPSE) 30 else spec.fps)
         }
-        val ratio = if (s.aspect == Aspect.R16_9) 16f / 9f else 4f / 3f
-        val still = lens.fullResSize.takeIf { s.fullRes } ?: lens.binnedSize
+        val ratio = if (s.viewfinderAspect == Aspect.R16_9) 16f / 9f else 4f / 3f
+        val still = lens.fullResSize.takeIf { s.fullRes && (s.mode == CaptureMode.PHOTO || s.mode == CaptureMode.PRO) } ?: lens.binnedSize
         return SessionConfig(lens.id, previewSize(lens, ratio), still, 30)
     }
 
@@ -255,7 +289,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 countdown?.cancel()
                 state.update { it.copy(countdown = 0) }
             }
-            s.mode == CaptureMode.VIDEO -> startRecording()
+            s.mode.video -> startRecording()
             else -> countdown = viewModelScope.launch {
                 for (second in s.timerSeconds downTo 1) {
                     state.update { it.copy(countdown = second) }
@@ -273,16 +307,60 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val sign = if (lens.isFront) -1 else 1
         val rotation = (lens.sensorOrientation + sign * orientation.rotation + 360) % 360
         state.update { it.copy(busy = true) }
-        controller.capture(s.format, rotation) { capture ->
-            viewModelScope.launch {
-                val saved = capture?.let {
-                    withContext(Dispatchers.IO) { runCatching { save(s, lens, it, rotation) } }
+        viewModelScope.launch {
+            val stacking = s.mode == CaptureMode.NIGHT || s.mode == CaptureMode.TRAILS
+            var stack: Bitmap? = null
+            var first: ByteArray? = null
+            for (frame in 1..s.mode.frames) {
+                if (s.mode.frames > 1) report("${s.mode.label} $frame/${s.mode.frames}" + if (stacking) ", hold still" else "")
+                state.update { it.copy(shots = it.shots + 1) }
+                val capture = capture(if (s.mode.frames > 1) OutputFormat.JPG else s.format, rotation)
+                if (capture == null) {
+                    report("Capture failed")
+                    break
                 }
-                saved?.exceptionOrNull()?.let { report("Save failed: ${it.message}") }
-                if (saved == null) report("Capture failed")
-                state.update { it.copy(busy = false, lastMedia = saved?.getOrNull() ?: it.lastMedia) }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (stacking) {
+                            val jpeg = capture.jpeg!!
+                            if (first == null) first = jpeg
+                            stack = blend(stack, jpeg, frame, s.mode)
+                            null
+                        } else {
+                            save(s, lens, capture, rotation)
+                        }
+                    }
+                }
+                result.exceptionOrNull()?.let { report("Save failed: ${it.message}") }
+                result.getOrNull()?.let { uri -> state.update { it.copy(lastMedia = uri) } }
+                if (result.isFailure) break
             }
+            stack?.let { bitmap ->
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { saveJpeg(captureName(), encode(finish(bitmap, s)), first!!) }
+                }
+                result.exceptionOrNull()?.let { report("Save failed: ${it.message}") }
+                state.update { it.copy(lastMedia = result.getOrNull() ?: it.lastMedia) }
+            }
+            state.update { it.copy(busy = false) }
         }
+    }
+
+    private suspend fun capture(format: OutputFormat, rotation: Int): StillCapture? =
+        suspendCoroutine { continuation -> controller.capture(format, rotation) { continuation.resume(it) } }
+
+    /** NIGHT keeps a running mean to average out noise; TRAILS keeps the brightest value of every pixel. */
+    private fun blend(stack: Bitmap?, jpeg: ByteArray, frame: Int, mode: CaptureMode): Bitmap {
+        val options = BitmapFactory.Options().apply { inMutable = true }
+        val next = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options)
+        if (stack == null) return next
+        val paint = Paint().apply {
+            if (mode == CaptureMode.TRAILS) xfermode = PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
+            else alpha = 255 / frame
+        }
+        Canvas(stack).drawBitmap(next, 0f, 0f, paint)
+        next.recycle()
+        return stack
     }
 
     private fun save(s: UiState, lens: Lens, capture: StillCapture, rotation: Int): Uri? {
@@ -291,19 +369,22 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         capture.raw.use { raw ->
             if (raw != null) latest = saver.saveDng(name, lens.characteristics, capture.result, raw, rotation)
         }
-        capture.jpeg?.let { original ->
-            val processed = process(original, s)
-            latest = saver.saveJpeg(name, processed ?: original)
-            if (processed != null) saver.copyExif(original, latest!!)
+        capture.jpeg?.let { latest = saveJpeg(name, process(it, s) ?: it, it) }
+        if (s.mode.frames == 1 && s.format != OutputFormat.JPG && capture.raw == null) {
+            report("RAW stream unavailable, saved JPG only")
         }
-        if (s.format != OutputFormat.JPG && capture.raw == null) report("RAW stream unavailable, saved JPG only")
         return latest
+    }
+
+    private fun saveJpeg(name: String, bytes: ByteArray, original: ByteArray): Uri {
+        val uri = saver.saveJpeg(name, bytes)
+        if (bytes !== original) saver.copyExif(original, uri)
+        return uri
     }
 
     /** Returns the cropped and graded JPEG, or null when the HAL's original should be kept as is. */
     private fun process(jpeg: ByteArray, s: UiState): ByteArray? {
-        val graded = s.profile != ColorProfile.NATURAL
-        if (!graded && s.aspect == Aspect.R4_3) return null
+        if (s.profile == ColorProfile.NATURAL && s.viewfinderAspect == Aspect.R4_3) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         // Three 32-bit copies of a 64 MP frame do not fit in the app heap.
@@ -311,30 +392,43 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             report("64MP saved without crop or colour profile")
             return null
         }
-        var bitmap = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
-        val ratio = if (bitmap.width >= bitmap.height) 1 / s.aspect.portrait else s.aspect.portrait
-        val width = minOf(bitmap.width, (bitmap.height * ratio).roundToInt())
-        val height = minOf(bitmap.height, (bitmap.width / ratio).roundToInt())
-        bitmap = Bitmap.createBitmap(bitmap, (bitmap.width - width) / 2, (bitmap.height - height) / 2, width, height)
-        if (graded) bitmap = renderer.gradeStill(bitmap) ?: bitmap.also { report("Colour profile could not be applied") }
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 98, it) }.toByteArray()
+        return encode(finish(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size), s))
     }
+
+    private fun finish(source: Bitmap, s: UiState): Bitmap {
+        val portrait = s.viewfinderAspect.portrait
+        val ratio = if (source.width >= source.height) 1 / portrait else portrait
+        val width = minOf(source.width, (source.height * ratio).roundToInt())
+        val height = minOf(source.height, (source.width / ratio).roundToInt())
+        val cropped = Bitmap.createBitmap(source, (source.width - width) / 2, (source.height - height) / 2, width, height)
+        if (s.profile == ColorProfile.NATURAL) return cropped
+        return renderer.gradeStill(cropped) ?: cropped.also { report("Colour profile could not be applied") }
+    }
+
+    private fun encode(bitmap: Bitmap): ByteArray =
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 98, it) }.toByteArray()
 
     private fun startRecording() {
         val s = state.value
         val lens = s.lens ?: return
         val size = session?.preview ?: return
         val hint = (90 + (if (lens.isFront) -1 else 1) * orientation.rotation + 360) % 360
-        val withAudio =
+        val silent = s.mode == CaptureMode.SLOMO || s.mode == CaptureMode.TIMELAPSE
+        val withAudio = !silent &&
             context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val engine = VideoRecorderEngine(context)
+        val fps = if (silent) PLAYBACK_FPS else s.videoSpec.fps
         runCatching {
-            engine.start(size.width, size.height, s.videoSpec.fps, s.bitrateMbps * 1_000_000, hint, withAudio)
+            engine.start(size.width, size.height, fps, s.bitrateMbps * 1_000_000, hint, withAudio)
         }.onSuccess { input ->
             recorder = engine
-            renderer.startEncoding(input, size.width, size.height, unmirror = lens.isFront)
-            if (size.height != s.videoSpec.height) report("Recording at ${size.width}x${size.height}")
-            if (!withAudio) report("Microphone denied, recording without audio")
+            renderer.startEncoding(
+                input, size.width, size.height, unmirror = lens.isFront,
+                intervalNs = if (s.mode == CaptureMode.TIMELAPSE) TIMELAPSE_INTERVAL_NS else 0,
+                stepNs = if (silent) 1_000_000_000L / PLAYBACK_FPS else 0,
+            )
+            if (size.height != s.activeVideoSpec.height) report("Recording at ${size.width}x${size.height}")
+            if (!silent && !withAudio) report("Microphone denied, recording without audio")
             state.update { it.copy(recordingSeconds = 0) }
             recordingClock = viewModelScope.launch {
                 while (true) {

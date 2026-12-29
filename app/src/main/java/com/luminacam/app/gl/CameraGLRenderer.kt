@@ -46,7 +46,17 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     private val pixels = ByteBuffer.allocateDirect(METER_W * METER_H * 4).order(ByteOrder.nativeOrder())
     private var encoder: Encoder? = null
 
-    private class Encoder(val surface: EGLSurface, val width: Int, val height: Int, val matrix: FloatArray)
+    private class Encoder(
+        val surface: EGLSurface,
+        val width: Int,
+        val height: Int,
+        val matrix: FloatArray,
+        val intervalNs: Long,
+        val stepNs: Long,
+    ) {
+        var lastFrame = 0L
+        var frames = 0L
+    }
 
     private class Target(val width: Int, val height: Int) {
         val texture = newTexture(GLES30.GL_TEXTURE_2D)
@@ -176,8 +186,13 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
     }
 
-    /** Frames are rotated into the encoder's landscape frame; [unmirror] undoes the front-camera flip. */
-    fun startEncoding(surface: Surface, width: Int, height: Int, unmirror: Boolean) = view?.queueEvent {
+    /**
+     * Frames are rotated into the encoder's landscape frame; [unmirror] undoes the front-camera flip.
+     * A non-zero [stepNs] retimes frames for slow motion and time-lapse.
+     */
+    fun startEncoding(
+        surface: Surface, width: Int, height: Int, unmirror: Boolean, intervalNs: Long, stepNs: Long,
+    ) = view?.queueEvent {
         val display = EGL14.eglGetCurrentDisplay()
         val configId = IntArray(1)
         EGL14.eglQueryContext(display, EGL14.eglGetCurrentContext(), EGL14.EGL_CONFIG_ID, configId, 0)
@@ -192,17 +207,20 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         if (unmirror) Matrix.scaleM(matrix, 0, -1f, 1f, 1f)
         Matrix.rotateM(matrix, 0, -90f, 0f, 0f, 1f)
         Matrix.translateM(matrix, 0, -0.5f, -0.5f, 0f)
-        encoder = Encoder(eglSurface, width, height, matrix)
+        encoder = Encoder(eglSurface, width, height, matrix, intervalNs, stepNs)
     }
 
     private fun encode(out: Encoder, source: Target) {
+        val now = System.nanoTime()
+        if (now - out.lastFrame < out.intervalNs) return
+        out.lastFrame = now
         val display = EGL14.eglGetCurrentDisplay()
         val context = EGL14.eglGetCurrentContext()
         val screen = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
         if (!EGL14.eglMakeCurrent(display, out.surface, out.surface, context)) return
         GLES30.glViewport(0, 0, out.width, out.height)
         drawGraded(source.texture, out.matrix, source.width, source.height, overlays = false)
-        EGLExt.eglPresentationTimeANDROID(display, out.surface, System.nanoTime())
+        EGLExt.eglPresentationTimeANDROID(display, out.surface, if (out.stepNs > 0) out.frames++ * out.stepNs else now)
         EGL14.eglSwapBuffers(display, out.surface)
         EGL14.eglMakeCurrent(display, screen, screen, context)
     }

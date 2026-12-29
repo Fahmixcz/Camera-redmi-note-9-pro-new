@@ -5,7 +5,18 @@ import android.hardware.camera2.CameraCharacteristics
 import android.util.Range
 import android.util.Size
 
-enum class CaptureMode { VIDEO, PHOTO, PRO, MACRO }
+enum class CaptureMode(val label: String, val video: Boolean = false, val frames: Int = 1) {
+    TIMELAPSE("TIME-LAPSE", video = true),
+    SLOMO("SLO-MO", video = true),
+    VIDEO("VIDEO", video = true),
+    PHOTO("PHOTO"),
+    PRO("PRO"),
+    NIGHT("NIGHT", frames = 6),
+    SQUARE("SQUARE"),
+    BURST("BURST", frames = 10),
+    TRAILS("TRAILS", frames = 12),
+    MACRO("MACRO"),
+}
 
 enum class OutputFormat(val label: String) { JPG("JPG"), RAW("RAW"), RAW_JPG("RAW+J") }
 

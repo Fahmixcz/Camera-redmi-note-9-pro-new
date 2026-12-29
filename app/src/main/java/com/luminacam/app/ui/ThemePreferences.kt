@@ -11,9 +11,9 @@ private val Context.dataStore by preferencesDataStore("settings")
 class ThemePreferences(private val context: Context) {
     private val iosKey = booleanPreferencesKey("ios_theme")
 
-    val ios = context.dataStore.data.map { it[iosKey] ?: false }
+    val ios = context.dataStore.data.map { it[iosKey] ?: true }
 
     suspend fun toggle() {
-        context.dataStore.edit { it[iosKey] = it[iosKey] != true }
+        context.dataStore.edit { it[iosKey] = it[iosKey] == false }
     }
 }

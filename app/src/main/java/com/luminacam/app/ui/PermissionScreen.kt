@@ -17,6 +17,6 @@ fun PermissionScreen(onGrant: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
         Label("Camera access is required. If the prompt no longer appears, enable it in system app settings.")
-        Chip("Grant access", active = true, accent = Palette.Amber, onClick = onGrant)
+        Chip("Grant access", active = true, onClick = onGrant)
     }
 }

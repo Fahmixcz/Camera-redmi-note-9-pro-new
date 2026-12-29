@@ -6,6 +6,12 @@ import android.net.Uri
 import android.util.Size
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,33 +71,61 @@ object Palette {
     val Red = Color(0xFFFF3B30)
 }
 
-/** Tabular figures keep live readouts from jittering. */
-fun telemetry(color: Color = Palette.Text, size: Int = 13) =
-    TextStyle(color = color, fontSize = size.sp, fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum")
+class Style(val accent: Color, val font: FontFamily, val shape: Shape)
+
+val ProStyle = Style(Palette.Amber, FontFamily.Monospace, RoundedCornerShape(6.dp))
+val IosStyle = Style(Palette.Yellow, FontFamily.Default, CircleShape)
+
+val LocalStyle = staticCompositionLocalOf { IosStyle }
 
 @Composable
 fun Label(text: String, color: Color = Palette.Text, modifier: Modifier = Modifier, bold: Boolean = false, size: Int = 13) {
-    BasicText(text, modifier, telemetry(color, size).copy(fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal))
+    // Tabular figures keep live readouts from jittering.
+    val style = TextStyle(
+        color = color,
+        fontSize = size.sp,
+        fontFamily = LocalStyle.current.font,
+        fontFeatureSettings = "tnum",
+        fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+    )
+    BasicText(text, modifier, style)
 }
 
 @Composable
-fun Chip(text: String, active: Boolean, accent: Color, onClick: () -> Unit) {
+fun Chip(text: String, active: Boolean, onClick: () -> Unit) {
+    val style = LocalStyle.current
     Box(
         Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 36.dp)
             .widthIn(min = 44.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Palette.Surface)
-            .border(1.dp, if (active) accent else Palette.Border, RoundedCornerShape(6.dp))
+            .clip(style.shape)
+            .background(Palette.Surface.copy(alpha = 0.85f))
+            .border(1.dp, if (active) style.accent else Palette.Border, style.shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
-    ) { Label(text, if (active) accent else Palette.Text) }
+    ) { Label(text, if (active) style.accent else Palette.Text, size = 12) }
+}
+
+@Composable
+fun IconChip(icon: Int, description: String, active: Boolean, onClick: () -> Unit, size: Dp = 40.dp) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Palette.Surface.copy(alpha = 0.85f))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painterResource(icon), null, Modifier.size(size / 2),
+            colorFilter = ColorFilter.tint(if (active) LocalStyle.current.accent else Palette.Text),
+        )
+    }
 }
 
 /** A mechanical ruler over discrete stops; one haptic tick per stop. */
 @Composable
-fun Dial(name: String, labels: List<String>, index: Int, accent: Color, onIndex: (Int) -> Unit) {
+fun Dial(name: String, labels: List<String>, index: Int, onIndex: (Int) -> Unit) {
+    val accent = LocalStyle.current.accent
     val haptics = LocalHapticFeedback.current
     val current by rememberUpdatedState(index)
     val change by rememberUpdatedState(onIndex)

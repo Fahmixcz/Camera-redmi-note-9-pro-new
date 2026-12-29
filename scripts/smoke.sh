@@ -37,7 +37,7 @@ adb install -g "$1"
 adb logcat -c
 adb shell am start -W -n $pkg/.MainActivity
 sleep 10
-shot pro-theme; alive
+shot ios-default; alive
 
 tap Shutter; sleep 8
 [ "$(media jpg)" -ge 1 ]; alive
@@ -52,9 +52,10 @@ tap Shutter; sleep 6; shot recording
 tap Shutter; sleep 6
 [ "$(media mp4)" -ge 1 ]; alive
 
-tap PHOTO; tap 'Pro \| iOS'; shot ios-theme; alive
+tap PHOTO; tap 'Pro \| iOS'; shot pro-theme; alive
+tap 'Pro \| iOS'
 
-tap '▲'; tap '16:9'; tap 'Teal-Amber'; shot ios-drawer; tap '▼'
+tap More; tap '16:9'; tap 'Teal-Amber'; shot panel; tap More
 tap Shutter; sleep 10
 [ "$(media jpg)" -ge 2 ]; alive
 
@@ -70,8 +71,25 @@ else
   echo "RAW not offered by this emulator camera"
 fi
 
+before=$(media jpg)
+tap PRO; tap NIGHT; sleep 3; shot night; tap Shutter; sleep 30
+[ "$(media jpg)" -eq $((before + 1)) ]; alive
+
+tap SQUARE; sleep 3; shot square
+tap BURST; sleep 3; tap Shutter; sleep 40
+[ "$(media jpg)" -eq $((before + 11)) ]; alive
+
+tap TRAILS; sleep 3; adb shell input keyevent KEYCODE_VOLUME_DOWN; sleep 45
+[ "$(media jpg)" -eq $((before + 12)) ]; alive
+
+tap BURST; tap SQUARE; tap PRO; tap VIDEO; tap TIME-LAPSE; sleep 4
+tap Shutter; sleep 8; shot timelapse; tap Shutter; sleep 6
+[ "$(media mp4)" -ge 2 ]; alive
+tap VIDEO; tap PHOTO
+
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb shell am start -W -n $pkg/.MainActivity; shot resumed; alive
 
 mkdir -p shots/media && adb pull /sdcard/DCIM/LuminaCam shots/media
+rm -f shots/media/LuminaCam/*.dng
 echo "Smoke test passed"

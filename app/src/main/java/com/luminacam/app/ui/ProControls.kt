@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.luminacam.app.CameraViewModel
 import com.luminacam.app.UiState
@@ -30,30 +29,30 @@ private enum class Param(val label: String) { SHUTTER("SS"), ISO("ISO"), FOCUS("
 
 /** Shooting controls for PRO, MACRO and VIDEO, shared by both themes. */
 @Composable
-fun ModeControls(state: UiState, viewModel: CameraViewModel, accent: Color) {
+fun ModeControls(state: UiState, viewModel: CameraViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (state.mode) {
             CaptureMode.VIDEO -> {
                 ChipRow {
                     VideoSpec.entries.forEach {
-                        Chip(it.label, it == state.videoSpec, accent) { viewModel.setVideoSpec(it) }
+                        Chip(it.label, it == state.videoSpec) { viewModel.setVideoSpec(it) }
                     }
                 }
                 ChipRow {
                     listOf(30, 60, 100).forEach {
-                        Chip("$it Mbps", it == state.bitrateMbps, accent) { viewModel.setBitrate(it) }
+                        Chip("$it Mbps", it == state.bitrateMbps) { viewModel.setBitrate(it) }
                     }
                 }
             }
-            CaptureMode.PRO -> ParamDials(state, viewModel, accent, Param.entries)
-            CaptureMode.MACRO -> ParamDials(state, viewModel, accent, listOf(Param.FOCUS, Param.EV))
-            CaptureMode.PHOTO -> Unit
+            CaptureMode.PRO -> ParamDials(state, viewModel, Param.entries)
+            CaptureMode.MACRO -> ParamDials(state, viewModel, listOf(Param.FOCUS, Param.EV))
+            else -> Unit
         }
     }
 }
 
 @Composable
-private fun ParamDials(state: UiState, viewModel: CameraViewModel, accent: Color, params: List<Param>) {
+private fun ParamDials(state: UiState, viewModel: CameraViewModel, params: List<Param>) {
     val lens = state.lens ?: return
     var selected by rememberSaveable { mutableStateOf(Param.FOCUS) }
     val param = selected.takeIf { it in params } ?: params.first()
@@ -64,12 +63,12 @@ private fun ParamDials(state: UiState, viewModel: CameraViewModel, accent: Color
             Label("Manual exposure is not offered by this lens", Palette.Dim)
         } else if (param == Param.SHUTTER) {
             val stops = SHUTTERS.filter { lens.exposureRange?.contains(it) == true }
-            AutoDial(param.label, stops, manual.shutterNs, ::shutterLabel, accent) {
+            AutoDial(param.label, stops, manual.shutterNs, ::shutterLabel) {
                 viewModel.setManual(manual.copy(shutterNs = it))
             }
         } else {
             val stops = ISOS.filter { lens.isoRange?.contains(it) == true }
-            AutoDial(param.label, stops, manual.iso, Int::toString, accent) { viewModel.setManual(manual.copy(iso = it)) }
+            AutoDial(param.label, stops, manual.iso, Int::toString) { viewModel.setManual(manual.copy(iso = it)) }
         }
         Param.FOCUS -> if (lens.minFocusDistance <= 0f) {
             Label("Fixed focus lens", Palette.Dim)
@@ -77,12 +76,12 @@ private fun ParamDials(state: UiState, viewModel: CameraViewModel, accent: Color
             val stops = (0..(minOf(10f, lens.minFocusDistance) * 10).toInt()).map { it / 10f }
             val diopters = manual.focusDiopters
             ChipRow {
-                Chip(if (diopters == null) "AF" else "MF", diopters != null, accent) {
+                Chip(if (diopters == null) "AF" else "MF", diopters != null) {
                     viewModel.setManual(manual.copy(focusDiopters = if (diopters == null) 0f else null))
                 }
             }
             if (diopters != null) {
-                Dial(param.label, stops.map { "%.1f D".format(it) }, (diopters * 10).roundToInt(), accent) {
+                Dial(param.label, stops.map { "%.1f D".format(it) }, (diopters * 10).roundToInt()) {
                     viewModel.setManual(manual.copy(focusDiopters = stops[it]))
                 }
             }
@@ -90,7 +89,7 @@ private fun ParamDials(state: UiState, viewModel: CameraViewModel, accent: Color
         Param.WB -> if (!lens.manualWhiteBalance) {
             Label("Manual white balance is not offered by this lens", Palette.Dim)
         } else {
-            AutoDial(param.label, (2000..8000 step 100).toList(), manual.kelvin, { "${it}K" }, accent) {
+            AutoDial(param.label, (2000..8000 step 100).toList(), manual.kelvin, { "${it}K" }) {
                 viewModel.setManual(manual.copy(kelvin = it))
             }
         }
@@ -100,11 +99,11 @@ private fun ParamDials(state: UiState, viewModel: CameraViewModel, accent: Color
                 Label("EV applies to auto exposure only", Palette.Dim)
             } else if (stops.isNotEmpty()) {
                 val index = stops.indices.minBy { abs(stops[it] - manual.ev) }
-                Dial(param.label, stops.map { "%+.1f".format(it) }, index, accent) { viewModel.setEv(stops[it]) }
+                Dial(param.label, stops.map { "%+.1f".format(it) }, index) { viewModel.setEv(stops[it]) }
             }
         }
     }
-    ChipRow { params.forEach { Chip(it.label, it == param, accent) { selected = it } } }
+    ChipRow { params.forEach { Chip(it.label, it == param) { selected = it } } }
 }
 
 @Composable
@@ -113,10 +112,9 @@ private fun <T> AutoDial(
     stops: List<T>,
     value: T?,
     label: (T) -> String,
-    accent: Color,
     onValue: (T?) -> Unit,
 ) {
-    Dial(name, listOf("Auto") + stops.map(label), if (value == null) 0 else stops.indexOf(value) + 1, accent) {
+    Dial(name, listOf("Auto") + stops.map(label), if (value == null) 0 else stops.indexOf(value) + 1) {
         onValue(if (it == 0) null else stops[it - 1])
     }
 }
