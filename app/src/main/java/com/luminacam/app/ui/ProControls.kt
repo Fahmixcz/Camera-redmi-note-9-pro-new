@@ -1,12 +1,15 @@
 package com.luminacam.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminacam.app.CameraViewModel
 import com.luminacam.app.UiState
@@ -30,7 +33,11 @@ private enum class Param(val label: String) { SHUTTER("SS"), ISO("ISO"), FOCUS("
 /** Shooting controls for PRO, MACRO and VIDEO, shared by both themes. */
 @Composable
 fun ModeControls(state: UiState, viewModel: CameraViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (state.mode !in listOf(CaptureMode.VIDEO, CaptureMode.PRO, CaptureMode.MACRO)) return
+    Column(
+        Modifier.background(Palette.Black.copy(alpha = 0.55f)).padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         when (state.mode) {
             CaptureMode.VIDEO -> {
                 ChipRow {

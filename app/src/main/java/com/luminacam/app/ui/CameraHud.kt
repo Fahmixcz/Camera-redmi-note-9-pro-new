@@ -60,7 +60,9 @@ private val MODE_WIDTH = 80.dp
 @Composable
 fun CameraHud(state: UiState, viewModel: CameraViewModel) {
     var panel by rememberSaveable { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Lifts the lens buttons fully inside the 4:3 frame on screens where the bottom deck starts below it.
+        val lensGap = (maxHeight - 132.dp - (52.dp + maxWidth * 4f / 3f)).coerceAtLeast(0.dp)
         Column {
             TopBar(state, viewModel, panel) { panel = !panel }
             AnimatedVisibility(panel, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
@@ -73,7 +75,7 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             ModeControls(state, viewModel)
-            LensSwitcher(state, viewModel)
+            LensSwitcher(state, viewModel, Modifier.padding(bottom = lensGap))
             Column(
                 Modifier.fillMaxWidth().background(Palette.Black.copy(alpha = 0.55f)).padding(bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -168,7 +170,7 @@ private fun Setting(name: String, options: @Composable () -> Unit) {
 }
 
 @Composable
-private fun LensSwitcher(state: UiState, viewModel: CameraViewModel) {
+private fun LensSwitcher(state: UiState, viewModel: CameraViewModel, modifier: Modifier) {
     val options = listOf(
         LensKind.ULTRAWIDE to 1f, LensKind.MAIN to 1f, LensKind.MAIN to 2f,
     ).filter { (kind, _) -> state.lenses.any { it.kind == kind } }
@@ -176,7 +178,7 @@ private fun LensSwitcher(state: UiState, viewModel: CameraViewModel) {
     // The pill nearest below the pinch zoom shows the live factor.
     val selected = options.lastOrNull { (kind, zoom) -> kind == state.lensKind && state.zoom >= zoom }
     Row(
-        Modifier.clip(CircleShape).background(Palette.Black.copy(alpha = 0.45f)).padding(3.dp),
+        modifier.clip(CircleShape).background(Palette.Black.copy(alpha = 0.45f)).padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEach { option ->
