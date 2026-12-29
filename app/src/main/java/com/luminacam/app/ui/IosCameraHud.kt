@@ -57,7 +57,8 @@ fun IosCameraHud(state: UiState, viewModel: CameraViewModel) {
             if (drawer) Drawer(state, viewModel)
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 8.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Palette.Black.copy(alpha = 0.45f))
+                .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
