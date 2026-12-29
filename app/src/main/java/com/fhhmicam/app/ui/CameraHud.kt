@@ -157,7 +157,7 @@ private fun TopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (state.mode == CaptureMode.VIDEO) {
+            if (state.mode == CaptureMode.VIDEO || state.mode == CaptureMode.CINEMA) {
                 Chip(prefs.videoSpec.label, false) {
                     viewModel.setPrefs(prefs.copy(videoSpec = VideoSpec.entries.next(prefs.videoSpec)))
                 }
@@ -199,6 +199,7 @@ private fun ControlSheet(state: UiState, viewModel: CameraViewModel, onSettings:
                 set(prefs.copy(zebra = Zebra.entries.next(prefs.zebra)))
             }
             Chip("False color", prefs.falseColor) { set(prefs.copy(falseColor = !prefs.falseColor)) }
+            Chip("Tilt-shift", prefs.tiltShift) { set(prefs.copy(tiltShift = !prefs.tiltShift)) }
             Chip("Bingkai film", prefs.cinemaFrame) { set(prefs.copy(cinemaFrame = !prefs.cinemaFrame)) }
             if (state.mode.video) {
                 Chip("Stabilisasi", prefs.stabilize) { set(prefs.copy(stabilize = !prefs.stabilize)) }

@@ -43,7 +43,7 @@ class DngSaver(private val context: Context) {
         }
     }
 
-    /** Re-encoding drops metadata, so the shooting tags are carried over from the HAL's JPEG. */
+    /** Edited pixels are already upright; re-encoding drops metadata, so the shooting tags are carried over from the HAL's JPEG. */
     fun copyExif(source: ByteArray, target: Uri) {
         val from = ExifInterface(ByteArrayInputStream(source))
         context.contentResolver.openFileDescriptor(target, "rw")?.use { pfd ->
@@ -74,7 +74,6 @@ class DngSaver(private val context: Context) {
 
     private companion object {
         val EXIF_TAGS = listOf(
-            ExifInterface.TAG_ORIENTATION,
             ExifInterface.TAG_DATETIME,
             ExifInterface.TAG_DATETIME_ORIGINAL,
             ExifInterface.TAG_MAKE,

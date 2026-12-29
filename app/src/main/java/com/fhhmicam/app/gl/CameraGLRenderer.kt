@@ -13,6 +13,8 @@ import android.opengl.Matrix
 import android.util.Size
 import android.view.Surface
 import com.fhhmicam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.Subject
+import com.fhhmicam.app.camera.findDocument
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -22,6 +24,9 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 
+/** [x] and [y] are the focus point from the top left; [blur] is the sample spacing at [CameraGLRenderer]'s blur size. */
+data class Effect(val tiltShift: Boolean, val x: Float, val y: Float, val blur: Float, val smooth: Boolean)
+
 /** Camera frames are copied into an FBO once, then drawn to screen, histogram and encoder. */
 class CameraGLRenderer : GLSurfaceView.Renderer {
     @Volatile var profile = ColorProfile.NATURAL
@@ -30,7 +35,11 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     @Volatile var falseColor = false
     @Volatile var wantThumbnails = false
     @Volatile var onSurfaceReady: ((SurfaceTexture) -> Unit)? = null
+    @Volatile var effect: Effect? = null
+    @Volatile var face: Subject? = null
+    @Volatile var scanning = false
     val histogram = MutableStateFlow(FloatArray(BINS))
+    val document = MutableStateFlow<FloatArray?>(null)
     val thumbnails = MutableStateFlow(emptyList<Bitmap>())
 
     private var view: GLSurfaceView? = null
@@ -40,12 +49,19 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     private var externalTexture = 0
     private var frame: Target? = null
     private var meter: Target? = null
+    private lateinit var blur: ShaderProgram
+    private lateinit var compose: ShaderProgram
+    private var effected: Target? = null
+    private var blurA: Target? = null
+    private var blurB: Target? = null
+    private var placed = Subject(0.5f, 0.45f, 0.64f, 0.72f)
     @Volatile private var bufferSize = Size(1440, 1080)
     private var viewWidth = 1
     private var viewHeight = 1
     private val stMatrix = FloatArray(16)
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private var frameCount = 0
+    private var latest: Target? = null
     private val pixels = ByteBuffer.allocateDirect(METER_W * METER_H * 4).order(ByteOrder.nativeOrder())
     private var encoder: Encoder? = null
 
@@ -100,8 +116,14 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(gl: javax.microedition.khronos.opengles.GL10?, config: EGLConfig?) {
         copy = ShaderProgram(Shaders.VERTEX, Shaders.EXTERNAL_COPY)
         grade = ShaderProgram(Shaders.VERTEX, Shaders.GRADE)
+        blur = ShaderProgram(Shaders.VERTEX, Shaders.BLUR)
+        compose = ShaderProgram(Shaders.VERTEX, Shaders.COMPOSE)
         frame = null
         meter = null
+        effected = null
+        latest = null
+        blurA = null
+        blurB = null
         encoder = null
         externalTexture = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         surfaceTexture?.release()
@@ -138,14 +160,99 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         GLES30.glUniformMatrix4fv(copy.uniform("uTexMatrix"), 1, false, stMatrix, 0)
         copy.drawQuad()
 
+        val shown = effect?.let { current ->
+            placed = ease(placed, subject(current))
+            val out = effected?.takeIf { it.width == target.width && it.height == target.height }
+                ?: Target(target.width, target.height).also {
+                    effected?.release()
+                    effected = it
+                }
+            // FBO rows run bottom up on screen, so the top-left based subject is flipped here.
+            render(current, target.texture, out, placed.x, 1 - placed.y)
+            out
+        } ?: target
+
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, viewWidth, viewHeight)
-        drawGraded(target.texture, centerCrop(target), target.width, target.height, overlays = true)
+        drawGraded(shown.texture, centerCrop(shown), shown.width, shown.height, overlays = true)
 
-        if (frameCount % 6 == 0) updateHistogram(target)
-        if (wantThumbnails && frameCount % 15 == 0) updateThumbnails(target)
+        if (frameCount % 6 == 0) updateHistogram(shown)
+        if (wantThumbnails && frameCount % 15 == 0) updateThumbnails(shown)
+        if (scanning && frameCount % 10 == 0) scan(target)
         frameCount++
-        encoder?.let { encode(it, target) }
+        encoder?.let { encode(it, shown) }
+        latest = shown
+    }
+
+    private fun subject(current: Effect) = face?.takeUnless { current.tiltShift }
+        ?.let { Subject(it.x, it.y + it.height * 0.4f, it.width * 1.6f, it.height * 2f) }
+        ?: Subject(current.x, current.y, 0.64f, if (current.tiltShift) 0.24f else 0.72f)
+
+    /** Moving a little each frame turns a new focus point into a rack focus instead of a jump. */
+    private fun ease(from: Subject, to: Subject): Subject {
+        fun step(a: Float, b: Float) = a + (b - a) * 0.15f
+        return Subject(step(from.x, to.x), step(from.y, to.y), step(from.width, to.width), step(from.height, to.height))
+    }
+
+    private fun render(current: Effect, source: Int, out: Target, x: Float, y: Float) {
+        val small = if (out.width < out.height) Size(BLUR_SHORT, BLUR_SHORT * out.height / out.width)
+        else Size(BLUR_SHORT * out.width / out.height, BLUR_SHORT)
+        fun sized(existing: Target?) = existing?.takeIf { it.width == small.width && it.height == small.height }
+            ?: Target(small.width, small.height).also { existing?.release() }
+        val first = sized(blurA).also { blurA = it }
+        val second = sized(blurB).also { blurB = it }
+
+        fun pass(input: Int, target: Target, dx: Float, dy: Float) {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.framebuffer)
+            GLES30.glViewport(0, 0, target.width, target.height)
+            blur.use()
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
+            GLES30.glUniformMatrix4fv(blur.uniform("uTexMatrix"), 1, false, identity, 0)
+            GLES30.glUniform2f(blur.uniform("uStep"), dx / target.width, dy / target.height)
+            blur.drawQuad()
+        }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        pass(source, first, 0f, 0f)
+        repeat(2) {
+            pass(first.texture, second, current.blur, 0f)
+            pass(second.texture, first, 0f, current.blur)
+        }
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out.framebuffer)
+        GLES30.glViewport(0, 0, out.width, out.height)
+        compose.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, first.texture)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, source)
+        GLES30.glUniform1i(compose.uniform("uTexture"), 0)
+        GLES30.glUniform1i(compose.uniform("uBlurred"), 1)
+        GLES30.glUniformMatrix4fv(compose.uniform("uTexMatrix"), 1, false, identity, 0)
+        GLES30.glUniform1i(compose.uniform("uBand"), if (current.tiltShift) 1 else 0)
+        GLES30.glUniform1i(compose.uniform("uSmooth"), if (current.smooth) 1 else 0)
+        GLES30.glUniform2f(compose.uniform("uCenter"), x, y)
+        GLES30.glUniform2f(compose.uniform("uRadius"), placed.width / 2, placed.height / 2)
+        GLES30.glUniform2f(compose.uniform("uTexel"), 1.5f / 720f, 1.5f / 720f * out.width / out.height)
+        compose.drawQuad()
+    }
+
+    private fun scan(source: Target) {
+        val small = Target(SCAN_W, SCAN_H)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, small.framebuffer)
+        GLES30.glViewport(0, 0, SCAN_W, SCAN_H)
+        drawGraded(source.texture, flipped(1f), source.width, source.height, overlays = false, look = ColorProfile.NATURAL)
+        val buffer = ByteBuffer.allocateDirect(SCAN_W * SCAN_H * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, SCAN_W, SCAN_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
+        small.release()
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        val luma = IntArray(SCAN_W * SCAN_H) {
+            val r = buffer.get(it * 4).toInt() and 0xFF
+            val g = buffer.get(it * 4 + 1).toInt() and 0xFF
+            val b = buffer.get(it * 4 + 2).toInt() and 0xFF
+            r * 54 + g * 183 + b * 19 shr 8
+        }
+        document.value = findDocument(luma, SCAN_W, SCAN_H)
+            ?.let { c -> FloatArray(8) { c[it] / if (it % 2 == 0) SCAN_W else SCAN_H } }
     }
 
     private fun centerCrop(source: Target): FloatArray {
@@ -241,20 +348,25 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         }
     }
 
-    /** Applies the current colour profile to a captured still; null if the GL surface is gone. */
+    /** Applies the live effect and colour profile to an upright still; null if the GL surface is gone. */
     fun gradeStill(bitmap: Bitmap): Bitmap? {
         var output: Bitmap? = null
         onGlThread {
             val input = newTexture(GLES30.GL_TEXTURE_2D)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-            output = read(input, identity, bitmap.width, bitmap.height, profile)
+            val effected = effect?.let { current ->
+                // An uploaded bitmap keeps its top row at v = 0, so no flip here.
+                Target(bitmap.width, bitmap.height).also { render(current, input, it, placed.x, placed.y) }
+            }
+            output = read(effected?.texture ?: input, identity, bitmap.width, bitmap.height, profile)
+            effected?.release()
             GLES30.glDeleteTextures(1, intArrayOf(input), 0)
         }
         return output
     }
 
     fun snapshot(done: (Bitmap) -> Unit) = view?.queueEvent {
-        val source = frame ?: return@queueEvent
+        val source = latest ?: return@queueEvent
         read(source.texture, flipped(1f), source.width, source.height, profile)?.let(done)
     }
 
@@ -319,6 +431,9 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         const val METER_W = 64
         const val METER_H = 48
         const val THUMB = 144
+        const val BLUR_SHORT = 270
+        const val SCAN_W = 96
+        const val SCAN_H = 128
 
         fun newTexture(target: Int): Int {
             val id = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]

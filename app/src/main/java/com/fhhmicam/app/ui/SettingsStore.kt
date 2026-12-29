@@ -4,12 +4,14 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fhhmicam.app.camera.Antibanding
 import com.fhhmicam.app.camera.Aspect
 import com.fhhmicam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.GridMode
 import com.fhhmicam.app.camera.OutputFormat
 import com.fhhmicam.app.camera.VideoSpec
@@ -65,6 +67,10 @@ data class Prefs(
     val watermarkTime: Boolean = false,
     val watermarkDevice: Boolean = false,
     val watermarkText: String = "",
+    val aperture: Float = 7.1f,
+    val beauty: Boolean = false,
+    val tiltShift: Boolean = false,
+    val documentFilter: DocumentFilter = DocumentFilter.ENHANCED,
 )
 
 private val IOS = booleanPreferencesKey("ios_theme")
@@ -95,6 +101,10 @@ private val SOUND = booleanPreferencesKey("shutter_sound")
 private val MARK_TIME = booleanPreferencesKey("watermark_time")
 private val MARK_DEVICE = booleanPreferencesKey("watermark_device")
 private val MARK_TEXT = stringPreferencesKey("watermark_text")
+private val APERTURE = floatPreferencesKey("aperture")
+private val BEAUTY = booleanPreferencesKey("beauty")
+private val TILT_SHIFT = booleanPreferencesKey("tilt_shift")
+private val DOCUMENT_FILTER = stringPreferencesKey("document_filter")
 
 private inline fun <reified T : Enum<T>> Preferences.enum(key: Preferences.Key<String>, fallback: T): T =
     enumValues<T>().firstOrNull { it.name == this[key] } ?: fallback
@@ -133,6 +143,10 @@ class SettingsStore(private val context: Context) {
             watermarkTime = p[MARK_TIME] ?: d.watermarkTime,
             watermarkDevice = p[MARK_DEVICE] ?: d.watermarkDevice,
             watermarkText = p[MARK_TEXT] ?: d.watermarkText,
+            aperture = p[APERTURE] ?: d.aperture,
+            beauty = p[BEAUTY] ?: d.beauty,
+            tiltShift = p[TILT_SHIFT] ?: d.tiltShift,
+            documentFilter = p.enum(DOCUMENT_FILTER, d.documentFilter),
         )
     }
 
@@ -166,6 +180,10 @@ class SettingsStore(private val context: Context) {
             it[MARK_TIME] = prefs.watermarkTime
             it[MARK_DEVICE] = prefs.watermarkDevice
             it[MARK_TEXT] = prefs.watermarkText
+            it[APERTURE] = prefs.aperture
+            it[BEAUTY] = prefs.beauty
+            it[TILT_SHIFT] = prefs.tiltShift
+            it[DOCUMENT_FILTER] = prefs.documentFilter.name
         }
     }
 }

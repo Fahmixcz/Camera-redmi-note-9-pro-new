@@ -30,7 +30,11 @@ import kotlin.math.roundToInt
 class StillCapture(val jpeg: ByteArray?, val raw: Image?, val result: TotalCaptureResult)
 
 /** All camera state is confined to [handler]'s thread. */
-class Camera2Controller(private val manager: CameraManager, private val onError: (String) -> Unit) {
+class Camera2Controller(
+    private val manager: CameraManager,
+    private val onError: (String) -> Unit,
+    private val onSubject: (Subject?) -> Unit,
+) {
     private val thread = HandlerThread("camera").apply { start() }
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
@@ -167,6 +171,7 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
             if (params.manual.kelvin == null) {
                 result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.let { lastTransform = it }
             }
+            if (params.detectFaces) onSubject(largestFace(result))
             val waiting = onPrecaptureDone ?: return
             val metering = result.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_PRECAPTURE
             sawPrecapture = sawPrecapture || metering
@@ -176,6 +181,21 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
                 waiting()
             }
         }
+    }
+
+    private fun largestFace(result: TotalCaptureResult): Subject? {
+        val lens = lens ?: return null
+        val face = result.get(CaptureResult.STATISTICS_FACES)?.maxByOrNull { it.bounds.width() }?.bounds ?: return null
+        val crop = cropRegion(lens)
+        val sx = (face.exactCenterX() - crop.left) / crop.width()
+        val sy = (face.exactCenterY() - crop.top) / crop.height()
+        // The inverse of the tap mapping in [metering]; the sensor's x axis runs down the upright frame.
+        return Subject(
+            x = 1 - sy,
+            y = if (lens.sensorOrientation == 270) 1 - sx else sx,
+            width = face.height().toFloat() / crop.height(),
+            height = face.width().toFloat() / crop.width(),
+        )
     }
 
     private fun apply(builder: CaptureRequest.Builder, still: Boolean) {
@@ -197,6 +217,11 @@ class Camera2Controller(private val manager: CameraManager, private val onError:
         }
         if (lens.hasFlash && params.flash == FlashMode.TORCH) {
             builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
+        }
+
+        val faces = lens.characteristics.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+        if (params.detectFaces && faces?.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true) {
+            builder.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE)
         }
 
         val manualExposure = lens.manualSensor && (manual.shutterNs != null || manual.iso != null)

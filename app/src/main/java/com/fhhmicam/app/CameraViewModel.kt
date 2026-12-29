@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
@@ -30,6 +32,7 @@ import com.fhhmicam.app.camera.CaptureMode
 import com.fhhmicam.app.camera.CaptureParams
 import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.DngSaver
+import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.FlashMode
 import com.fhhmicam.app.camera.Lens
 import com.fhhmicam.app.camera.LensKind
@@ -39,8 +42,10 @@ import com.fhhmicam.app.camera.StillCapture
 import com.fhhmicam.app.camera.VideoRecorderEngine
 import com.fhhmicam.app.camera.VideoSpec
 import com.fhhmicam.app.camera.captureName
+import com.fhhmicam.app.camera.findDocument
 import com.fhhmicam.app.camera.pixels
 import com.fhhmicam.app.gl.CameraGLRenderer
+import com.fhhmicam.app.gl.Effect
 import com.fhhmicam.app.sensors.OrientationMonitor
 import com.fhhmicam.app.ui.Prefs
 import com.fhhmicam.app.ui.SettingsStore
@@ -64,7 +69,9 @@ import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class UiState(
     val prefs: Prefs = Prefs(),
@@ -101,6 +108,15 @@ data class UiState(
             CaptureMode.TIMELAPSE -> VideoSpec.FHD60
             else -> prefs.videoSpec
         }
+    val effect: Effect?
+        get() {
+            val (x, y) = focusPoint ?: (0.5f to 0.45f)
+            val bokeh = mode == CaptureMode.PORTRAIT || mode == CaptureMode.CINEMA
+            if (!bokeh && !prefs.tiltShift) return null
+            // Wider apertures spread the blur samples further apart.
+            val blur = if (bokeh) 6f / sqrt(prefs.aperture) else 2.5f
+            return Effect(!bokeh, x, y, blur, smooth = mode == CaptureMode.PORTRAIT && prefs.beauty)
+        }
     val manualFocusActive get() = manual.focusDiopters != null && (mode == CaptureMode.PRO || mode == CaptureMode.MACRO)
 
     val params: CaptureParams
@@ -113,6 +129,7 @@ data class UiState(
             return CaptureParams(
                 effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint, exposureLocked,
                 prefs.antibanding, prefs.jpegQuality, prefs.stabilize,
+                detectFaces = mode == CaptureMode.PORTRAIT || mode == CaptureMode.CINEMA,
             )
         }
 }
@@ -131,7 +148,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val orientation = OrientationMonitor(application.getSystemService(SensorManager::class.java))
     val tilt = orientation.tilt.asStateFlow()
     private val manager = application.getSystemService(CameraManager::class.java)
-    private val controller = Camera2Controller(manager, ::report)
+    private val controller = Camera2Controller(manager, ::report) { renderer.face = it }
     private val saver = DngSaver(application)
     private val sound = MediaActionSound()
 
@@ -320,6 +337,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         renderer.profile = s.prefs.profile
         renderer.zebra = s.prefs.zebra.threshold
         renderer.falseColor = s.prefs.falseColor
+        renderer.effect = s.effect
+        if (!s.params.detectFaces) renderer.face = null
+        renderer.scanning = s.mode == CaptureMode.DOCUMENT
+        if (!renderer.scanning) renderer.document.value = null
         renderer.peaking = s.prefs.peaking || s.manualFocusActive || s.mode == CaptureMode.MACRO
         renderer.requestRender()
         val surface = surface ?: return
@@ -446,13 +467,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun process(jpeg: ByteArray, s: UiState): ByteArray? {
         val prefs = s.prefs
         val untouched = prefs.profile == ColorProfile.NATURAL && s.viewfinderAspect == Aspect.R4_3 &&
-            !s.mirrored && watermark(prefs).isEmpty()
+            !s.mirrored && watermark(prefs).isEmpty() && s.effect == null && s.mode != CaptureMode.DOCUMENT
         if (untouched) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         // Three 32-bit copies of a 64 MP frame do not fit in the app heap.
         if (bounds.outWidth.toLong() * bounds.outHeight > 40_000_000) {
-            report("64MP disimpan tanpa potong, cermin, filter, atau watermark")
+            report("64MP disimpan apa adanya, tanpa efek atau potong")
             return null
         }
         val source = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
@@ -467,19 +488,58 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val ratio = if (source.width >= source.height) 1 / portrait else portrait
         val width = minOf(source.width, (source.height * ratio).roundToInt())
         val height = minOf(source.height, (source.width / ratio).roundToInt())
-        // A horizontal mirror of the upright photo is vertical in pixels that are still turned by 90 or 270.
-        val flip = Matrix().apply {
-            if (s.mirrored) if (rotation % 180 == 0) setScale(-1f, 1f) else setScale(1f, -1f)
+        val upright = Matrix().apply {
+            postRotate(rotation.toFloat())
+            if (s.mirrored) postScale(-1f, 1f)
         }
-        val cropped = Bitmap.createBitmap(
-            source, (source.width - width) / 2, (source.height - height) / 2, width, height, flip, false,
+        var picture = Bitmap.createBitmap(
+            source, (source.width - width) / 2, (source.height - height) / 2, width, height, upright, true,
         )
-        val graded = if (s.prefs.profile == ColorProfile.NATURAL) {
-            cropped
-        } else {
-            renderer.gradeStill(cropped) ?: cropped.also { report("Filter tidak bisa diterapkan") }
+        if (s.mode == CaptureMode.DOCUMENT) picture = scanDocument(picture, s.prefs.documentFilter)
+        if (s.prefs.profile != ColorProfile.NATURAL || s.effect != null) {
+            picture = renderer.gradeStill(picture) ?: picture.also { report("Efek tidak bisa diterapkan") }
         }
-        return stamp(graded, watermark(s.prefs), rotation)
+        return stamp(picture, watermark(s.prefs))
+    }
+
+    private fun scanDocument(photo: Bitmap, filter: DocumentFilter): Bitmap {
+        val small = Bitmap.createScaledBitmap(photo, 240, 240 * photo.height / photo.width, true)
+        val pixels = IntArray(small.width * small.height)
+        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        val luma = IntArray(pixels.size) {
+            val c = pixels[it]
+            Color.red(c) * 54 + Color.green(c) * 183 + Color.blue(c) * 19 shr 8
+        }
+        val found = findDocument(luma, small.width, small.height)
+        if (found == null) report("Tepi dokumen tidak ditemukan, disimpan utuh")
+        val scale = photo.width.toFloat() / small.width
+        val c = found?.let { FloatArray(8) { i -> it[i] * scale } }
+        val w = c?.let { maxOf(hypot(it[2] - it[0], it[3] - it[1]), hypot(it[4] - it[6], it[5] - it[7])).toInt() }
+            ?: photo.width
+        val h = c?.let { maxOf(hypot(it[6] - it[0], it[7] - it[1]), hypot(it[4] - it[2], it[5] - it[3])).toInt() }
+            ?: photo.height
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val flatten = Matrix()
+        if (c != null) flatten.setPolyToPoly(c, 0, floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat()), 0, 4)
+        val colors = ColorMatrix()
+        if (filter != DocumentFilter.ORIGINAL) {
+            val contrast = if (filter == DocumentFilter.MONO) 1.8f else 1.25f
+            if (filter == DocumentFilter.MONO) colors.setSaturation(0f)
+            val lift = 128 * (1 - contrast) + 12
+            colors.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        contrast, 0f, 0f, 0f, lift,
+                        0f, contrast, 0f, 0f, lift,
+                        0f, 0f, contrast, 0f, lift,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+        }
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colors) }
+        Canvas(output).drawBitmap(photo, flatten, paint)
+        return output
     }
 
     private fun watermark(prefs: Prefs): String = listOfNotNull(
@@ -488,22 +548,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(Date()).takeIf { prefs.watermarkTime },
     ).joinToString("  ·  ")
 
-    private fun stamp(source: Bitmap, text: String, rotation: Int): Bitmap {
+    private fun stamp(source: Bitmap, text: String): Bitmap {
         if (text.isEmpty()) return source
         val output = if (source.isMutable) source else source.copy(Bitmap.Config.ARGB_8888, true)
-        val turned = rotation % 180 != 0
-        val width = if (turned) output.height else output.width
-        val height = if (turned) output.width else output.height
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = minOf(width, height) * 0.032f
+            textSize = minOf(output.width, output.height) * 0.032f
             setShadowLayer(textSize * 0.15f, 0f, 0f, Color.BLACK)
         }
-        Canvas(output).apply {
-            translate(output.width / 2f, output.height / 2f)
-            rotate(-rotation.toFloat())
-            drawText(text, -width / 2f + paint.textSize, height / 2f - paint.textSize, paint)
-        }
+        Canvas(output).drawText(text, paint.textSize, output.height - paint.textSize, paint)
         return output
     }
 

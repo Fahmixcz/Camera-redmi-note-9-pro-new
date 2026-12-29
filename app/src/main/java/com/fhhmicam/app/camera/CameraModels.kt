@@ -7,8 +7,11 @@ import android.util.Size
 
 enum class CaptureMode(val label: String, val video: Boolean = false, val frames: Int = 1) {
     PRO("PRO"),
+    DOCUMENT("DOKUMEN"),
     VIDEO("VIDEO", video = true),
+    CINEMA("SINEMATIK", video = true),
     PHOTO("FOTO"),
+    PORTRAIT("POTRET"),
     NIGHT("MALAM HARI", frames = 6),
     SLOMO("GERAK LAMBAT", video = true),
     TIMELAPSE("SELANG WAKTU", video = true),
@@ -112,4 +115,10 @@ data class CaptureParams(
     val antibanding: Antibanding = Antibanding.AUTO,
     val jpegQuality: Int = 98,
     val stabilize: Boolean = false,
+    val detectFaces: Boolean = false,
 )
+
+/** A face in upright viewfinder coordinates, 0..1 from the top left. */
+data class Subject(val x: Float, val y: Float, val width: Float, val height: Float)
+
+enum class DocumentFilter(val label: String) { ORIGINAL("Asli"), MONO("H&P"), ENHANCED("Ditingkatkan") }

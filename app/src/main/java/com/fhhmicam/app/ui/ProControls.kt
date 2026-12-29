@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.fhhmicam.app.CameraViewModel
 import com.fhhmicam.app.UiState
 import com.fhhmicam.app.camera.CaptureMode
+import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.shutterLabel
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -26,6 +27,8 @@ private val SHUTTERS: List<Long> = listOf(
     8000, 6400, 5000, 4000, 3200, 2500, 2000, 1600, 1250, 1000, 800, 640, 500, 400, 320, 250, 200, 160, 125, 100,
     80, 60, 50, 40, 30, 25, 20, 15, 13, 10, 8, 6, 5, 4, 3,
 ).map { 1_000_000_000L / it } + listOf(0.5, 0.6, 0.8, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 32.0).map { (it * 1e9).toLong() }
+
+private val APERTURES = listOf(1f, 1.4f, 2f, 2.8f, 4f, 5.6f, 7.1f, 8f, 11f, 16f)
 
 private val ISOS = listOf(
     100, 125, 160, 200, 250, 320, 400, 500, 640, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400,
@@ -36,7 +39,10 @@ private enum class Param(val label: String) { SHUTTER("SS"), ISO("ISO"), FOCUS("
 /** Shooting controls for PRO, MACRO and VIDEO, shared by both themes. */
 @Composable
 fun ModeControls(state: UiState, viewModel: CameraViewModel) {
-    val controlled = listOf(CaptureMode.VIDEO, CaptureMode.TIMELAPSE, CaptureMode.PRO, CaptureMode.MACRO)
+    val controlled = listOf(
+        CaptureMode.VIDEO, CaptureMode.TIMELAPSE, CaptureMode.PRO, CaptureMode.MACRO,
+        CaptureMode.PORTRAIT, CaptureMode.CINEMA, CaptureMode.DOCUMENT,
+    )
     if (state.mode !in controlled) return
     Column(
         Modifier.padding(horizontal = 8.dp).glass(RoundedCornerShape(20.dp)).padding(vertical = 8.dp),
@@ -54,6 +60,26 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
                 listOf(500, 1000, 2000, 5000, 10_000, 30_000, 60_000).forEach { millis ->
                     Chip(if (millis < 1000) "0.5s" else "${millis / 1000}s", state.prefs.lapseMillis == millis) {
                         viewModel.setPrefs(state.prefs.copy(lapseMillis = millis))
+                    }
+                }
+            }
+            CaptureMode.PORTRAIT, CaptureMode.CINEMA -> {
+                val index = APERTURES.indices.minBy { abs(APERTURES[it] - state.prefs.aperture) }
+                Dial("Bukaan", APERTURES.map { "f/$it" }, index) {
+                    viewModel.setPrefs(state.prefs.copy(aperture = APERTURES[it]))
+                }
+                if (state.mode == CaptureMode.PORTRAIT) {
+                    ChipRow {
+                        Chip("Percantik", state.prefs.beauty) {
+                            viewModel.setPrefs(state.prefs.copy(beauty = !state.prefs.beauty))
+                        }
+                    }
+                }
+            }
+            CaptureMode.DOCUMENT -> ChipRow {
+                DocumentFilter.entries.forEach {
+                    Chip(it.label, it == state.prefs.documentFilter) {
+                        viewModel.setPrefs(state.prefs.copy(documentFilter = it))
                     }
                 }
             }

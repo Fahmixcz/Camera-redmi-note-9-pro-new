@@ -43,19 +43,32 @@ adb shell input tap 540 900; shot focus; alive
 tap Rana; sleep 8
 [ "$(media jpg)" -ge 1 ]; alive
 
+tap DOKUMEN; sleep 4; shot document
+before=$(media jpg); tap Rana; sleep 10
+[ "$(media jpg)" -eq $((before + 1)) ]; alive
+
 tap PRO; tap ISO; find_center 'ISO Auto'
 adb shell input swipe $((cx + 200)) $((y2 - 20)) $((cx - 200)) $((y2 - 20)) 600
 shot pro-mode; alive
 if find_center 'ISO Auto' 2>/dev/null; then echo "ISO dial did not move" >&2; exit 1; fi
 
-tap VIDEO; sleep 4
+tap DOKUMEN; tap VIDEO; sleep 4
 before=$(media jpg)
 tap Rana; sleep 5; shot recording
 tap 'Foto saat merekam'; sleep 3
 tap Rana; sleep 6
 [ "$(media mp4)" -ge 1 ]; [ "$(media jpg)" -eq $((before + 1)) ]; alive
 
-tap FOTO; tap Glass; shot pro-theme; alive
+tap SINEMATIK; sleep 4; shot cinema
+videos=$(media mp4); tap Rana; sleep 5; tap Rana; sleep 6
+[ "$(media mp4)" -eq $((videos + 1)) ]; alive
+
+tap FOTO; tap POTRET; sleep 4; shot portrait; tap Percantik
+before=$(media jpg); tap Rana; sleep 12
+[ "$(media jpg)" -eq $((before + 1)) ]; alive
+
+tap FOTO; tap Kontrol; tap 'Tilt-shift'; shot tilt-shift; tap 'Tilt-shift'; tap Kontrol
+tap Glass; shot pro-theme; alive
 tap Pro
 
 tap Kontrol; tap '16:9'; tap 'Teal-Amber'; shot drawer; tap Kontrol
@@ -78,7 +91,7 @@ else
 fi
 
 before=$(media jpg)
-tap 'MALAM HARI'; sleep 3; shot night; tap Rana; sleep 30
+tap POTRET; tap 'MALAM HARI'; sleep 3; shot night; tap Rana; sleep 30
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
 
 tap LAINNYA; shot more; tap PERSEGI; sleep 3; shot square
@@ -90,8 +103,8 @@ tap LAINNYA; tap 'JEJAK CAHAYA'; sleep 3; adb shell input keyevent KEYCODE_VOLUM
 
 tap LAINNYA; tap 'SELANG WAKTU'; sleep 4
 tap Rana; sleep 8; shot timelapse; tap Rana; sleep 6
-[ "$(media mp4)" -ge 2 ]; alive
-tap 'MALAM HARI'; tap FOTO
+[ "$(media mp4)" -ge 3 ]; alive
+tap 'MALAM HARI'; tap POTRET; tap FOTO
 
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb shell am start -W -n $pkg/.MainActivity; shot resumed; alive

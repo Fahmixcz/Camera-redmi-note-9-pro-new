@@ -22,6 +22,63 @@ void main() {
 }
 """
 
+    const val BLUR = """#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+uniform vec2 uStep;
+in vec2 vUv;
+out vec4 color;
+void main() {
+    vec3 sum = texture(uTexture, vUv).rgb * 0.227;
+    sum += (texture(uTexture, vUv + uStep).rgb + texture(uTexture, vUv - uStep).rgb) * 0.195;
+    sum += (texture(uTexture, vUv + uStep * 2.0).rgb + texture(uTexture, vUv - uStep * 2.0).rgb) * 0.122;
+    sum += (texture(uTexture, vUv + uStep * 3.0).rgb + texture(uTexture, vUv - uStep * 3.0).rgb) * 0.054;
+    sum += (texture(uTexture, vUv + uStep * 4.0).rgb + texture(uTexture, vUv - uStep * 4.0).rgb) * 0.016;
+    color = vec4(sum, 1.0);
+}
+"""
+
+    /** Mixes the blurred copy back in outside the subject ellipse or tilt-shift band, and softens skin. */
+    const val COMPOSE = """#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+uniform sampler2D uBlurred;
+uniform bool uBand;
+uniform bool uSmooth;
+uniform vec2 uCenter;
+uniform vec2 uRadius;
+uniform vec2 uTexel;
+in vec2 vUv;
+out vec4 color;
+
+bool skin(vec3 c) {
+    float cb = 0.5 - 0.169 * c.r - 0.331 * c.g + 0.5 * c.b;
+    float cr = 0.5 + 0.5 * c.r - 0.419 * c.g - 0.081 * c.b;
+    return cb > 0.30 && cb < 0.50 && cr > 0.52 && cr < 0.68;
+}
+
+void main() {
+    vec3 sharp = texture(uTexture, vUv).rgb;
+    if (uSmooth && skin(sharp)) {
+        vec3 sum = sharp;
+        float weights = 1.0;
+        for (int x = -2; x <= 2; x++) {
+            for (int y = -2; y <= 2; y++) {
+                vec3 s = texture(uTexture, vUv + vec2(x, y) * uTexel).rgb;
+                // Neighbours across an edge barely count, so eyes and hair stay crisp.
+                float w = exp(-dot(s - sharp, s - sharp) * 90.0);
+                sum += s * w;
+                weights += w;
+            }
+        }
+        sharp = sum / weights;
+    }
+    vec2 offset = (vUv - uCenter) / uRadius;
+    float mask = uBand ? smoothstep(1.0, 2.2, abs(offset.y)) : smoothstep(1.0, 1.6, length(offset));
+    color = vec4(mix(sharp, texture(uBlurred, vUv).rgb, mask), 1.0);
+}
+"""
+
     /** Peaking and zebra read the ungraded signal so a colour profile cannot shift their thresholds. */
     const val GRADE = """#version 300 es
 precision highp float;

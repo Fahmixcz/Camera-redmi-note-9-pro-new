@@ -40,6 +40,7 @@ import com.fhhmicam.app.UiState
 import com.fhhmicam.app.camera.Aspect
 import com.fhhmicam.app.camera.CaptureMode
 import com.fhhmicam.app.camera.GridMode
+import kotlinx.coroutines.flow.StateFlow
 
 /** The viewfinder sits outside the HUD so switching theme never rebuilds the GL surface or session. */
 @Composable
@@ -67,6 +68,7 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
                 AndroidView(createView, Modifier.fillMaxSize())
                 if (prefs.cinemaFrame) CinemaFrame()
                 Grid(prefs.grid)
+                if (state.mode == CaptureMode.DOCUMENT) DocumentOutline(viewModel.renderer.document, style.accent)
                 if (prefs.level) LevelIndicator(viewModel.tilt, style.accent)
                 FocusReticle(
                     state.focusPoint, style.accent, state.manual.ev,
@@ -113,6 +115,21 @@ private fun Status(state: UiState, modifier: Modifier) {
         if (state.countdown > 0) Label("${state.countdown}", size = 56)
         if (state.busy) Label("Menyimpan")
         state.message?.let { Label(it, modifier = Modifier.glass(RoundedCornerShape(10.dp)).padding(8.dp)) }
+    }
+}
+
+@Composable
+private fun DocumentOutline(corners: StateFlow<FloatArray?>, color: Color) {
+    val found by corners.collectAsState()
+    Canvas(Modifier.fillMaxSize()) {
+        val c = found ?: return@Canvas
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            drawLine(
+                color, Offset(c[2 * i] * size.width, c[2 * i + 1] * size.height),
+                Offset(c[2 * j] * size.width, c[2 * j + 1] * size.height), 2.dp.toPx(),
+            )
+        }
     }
 }
 
