@@ -1,4 +1,4 @@
-package com.luminacam.app
+package com.fhhmicam.app
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -13,8 +13,8 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.luminacam.app.ui.CameraScreen
-import com.luminacam.app.ui.PermissionScreen
+import com.fhhmicam.app.ui.CameraScreen
+import com.fhhmicam.app.ui.PermissionScreen
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CameraViewModel by viewModels()

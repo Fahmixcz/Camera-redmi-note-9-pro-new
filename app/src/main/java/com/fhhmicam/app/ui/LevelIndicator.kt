@@ -1,4 +1,4 @@
-package com.luminacam.app.ui
+package com.fhhmicam.app.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize

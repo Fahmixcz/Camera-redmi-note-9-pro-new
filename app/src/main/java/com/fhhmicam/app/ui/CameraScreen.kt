@@ -1,4 +1,4 @@
-package com.luminacam.app.ui
+package com.fhhmicam.app.ui
 
 import android.content.Context
 import android.opengl.GLSurfaceView
@@ -28,11 +28,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.luminacam.app.CameraViewModel
-import com.luminacam.app.UiState
-import com.luminacam.app.camera.Aspect
-import com.luminacam.app.camera.CaptureMode
-import com.luminacam.app.camera.GridMode
+import com.fhhmicam.app.CameraViewModel
+import com.fhhmicam.app.UiState
+import com.fhhmicam.app.camera.Aspect
+import com.fhhmicam.app.camera.CaptureMode
+import com.fhhmicam.app.camera.GridMode
 
 /** The viewfinder sits outside both HUDs so switching theme never rebuilds the GL surface or session. */
 @Composable

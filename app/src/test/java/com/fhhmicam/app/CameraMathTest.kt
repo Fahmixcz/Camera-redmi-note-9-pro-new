@@ -1,7 +1,7 @@
-package com.luminacam.app
+package com.fhhmicam.app
 
-import com.luminacam.app.camera.kelvinToGains
-import com.luminacam.app.camera.shutterLabel
+import com.fhhmicam.app.camera.kelvinToGains
+import com.fhhmicam.app.camera.shutterLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

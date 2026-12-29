@@ -1,4 +1,4 @@
-package com.luminacam.app.camera
+package com.fhhmicam.app.camera
 
 import kotlin.math.ln
 import kotlin.math.pow

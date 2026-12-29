@@ -1,4 +1,4 @@
-package com.luminacam.app.gl
+package com.fhhmicam.app.gl
 
 import android.opengl.GLES30
 import java.nio.ByteBuffer

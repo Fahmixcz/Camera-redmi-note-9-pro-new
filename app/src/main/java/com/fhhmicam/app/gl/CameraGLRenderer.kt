@@ -1,4 +1,4 @@
-package com.luminacam.app.gl
+package com.fhhmicam.app.gl
 
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
@@ -12,7 +12,7 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.util.Size
 import android.view.Surface
-import com.luminacam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.ColorProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

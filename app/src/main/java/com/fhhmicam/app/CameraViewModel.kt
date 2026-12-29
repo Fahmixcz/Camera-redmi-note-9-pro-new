@@ -1,4 +1,4 @@
-package com.luminacam.app
+package com.fhhmicam.app
 
 import android.app.Application
 import android.content.ContentUris
@@ -19,27 +19,27 @@ import android.util.Size
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.luminacam.app.camera.Aspect
-import com.luminacam.app.camera.Camera2Controller
-import com.luminacam.app.camera.CameraLensManager
-import com.luminacam.app.camera.CaptureMode
-import com.luminacam.app.camera.CaptureParams
-import com.luminacam.app.camera.ColorProfile
-import com.luminacam.app.camera.DngSaver
-import com.luminacam.app.camera.FlashMode
-import com.luminacam.app.camera.GridMode
-import com.luminacam.app.camera.Lens
-import com.luminacam.app.camera.LensKind
-import com.luminacam.app.camera.ManualControls
-import com.luminacam.app.camera.OutputFormat
-import com.luminacam.app.camera.StillCapture
-import com.luminacam.app.camera.VideoRecorderEngine
-import com.luminacam.app.camera.VideoSpec
-import com.luminacam.app.camera.captureName
-import com.luminacam.app.camera.pixels
-import com.luminacam.app.gl.CameraGLRenderer
-import com.luminacam.app.sensors.OrientationMonitor
-import com.luminacam.app.ui.ThemePreferences
+import com.fhhmicam.app.camera.Aspect
+import com.fhhmicam.app.camera.Camera2Controller
+import com.fhhmicam.app.camera.CameraLensManager
+import com.fhhmicam.app.camera.CaptureMode
+import com.fhhmicam.app.camera.CaptureParams
+import com.fhhmicam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.DngSaver
+import com.fhhmicam.app.camera.FlashMode
+import com.fhhmicam.app.camera.GridMode
+import com.fhhmicam.app.camera.Lens
+import com.fhhmicam.app.camera.LensKind
+import com.fhhmicam.app.camera.ManualControls
+import com.fhhmicam.app.camera.OutputFormat
+import com.fhhmicam.app.camera.StillCapture
+import com.fhhmicam.app.camera.VideoRecorderEngine
+import com.fhhmicam.app.camera.VideoSpec
+import com.fhhmicam.app.camera.captureName
+import com.fhhmicam.app.camera.pixels
+import com.fhhmicam.app.gl.CameraGLRenderer
+import com.fhhmicam.app.sensors.OrientationMonitor
+import com.fhhmicam.app.ui.ThemePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -455,7 +455,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             collection,
             arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE),
             "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
-            arrayOf("DCIM/LuminaCam/"),
+            arrayOf("DCIM/FhhmiCam/"),
             "${MediaStore.MediaColumns.DATE_ADDED} DESC",
         )?.use {
             if (!it.moveToFirst()) return@use null

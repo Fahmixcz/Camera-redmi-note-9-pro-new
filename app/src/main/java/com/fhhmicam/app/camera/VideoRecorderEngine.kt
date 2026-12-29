@@ -1,4 +1,4 @@
-package com.luminacam.app.camera
+package com.fhhmicam.app.camera
 
 import android.annotation.SuppressLint
 import android.content.ContentValues
@@ -43,7 +43,7 @@ class VideoRecorderEngine(private val context: Context) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "${captureName()}.mp4")
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/LuminaCam")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/FhhmiCam")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))

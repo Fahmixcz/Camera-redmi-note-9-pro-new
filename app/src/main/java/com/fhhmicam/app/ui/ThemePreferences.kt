@@ -1,4 +1,4 @@
-package com.luminacam.app.ui
+package com.fhhmicam.app.ui
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey

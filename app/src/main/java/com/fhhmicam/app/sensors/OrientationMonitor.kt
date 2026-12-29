@@ -1,4 +1,4 @@
-package com.luminacam.app.sensors
+package com.fhhmicam.app.sensors
 
 import android.hardware.Sensor
 import android.hardware.SensorEvent

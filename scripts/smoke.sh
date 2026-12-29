@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pkg=com.luminacam.app
+pkg=com.fhhmicam.app
 mkdir -p shots
 
 trap 'adb logcat -d > shots/logcat.txt; adb exec-out screencap -p > shots/last.png' EXIT
@@ -31,7 +31,7 @@ alive() {
   ! adb logcat -d -b crash | grep -q "$pkg"
 }
 
-media() { adb shell ls /sdcard/DCIM/LuminaCam 2>/dev/null | grep -c "\.$1" || true; }
+media() { adb shell ls /sdcard/DCIM/FhhmiCam 2>/dev/null | grep -c "\.$1" || true; }
 
 adb install -g "$1"
 adb logcat -c
@@ -90,6 +90,6 @@ tap VIDEO; tap PHOTO
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb shell am start -W -n $pkg/.MainActivity; shot resumed; alive
 
-mkdir -p shots/media && adb pull /sdcard/DCIM/LuminaCam shots/media
-rm -f shots/media/LuminaCam/*.dng
+mkdir -p shots/media && adb pull /sdcard/DCIM/FhhmiCam shots/media
+rm -f shots/media/FhhmiCam/*.dng
 echo "Smoke test passed"

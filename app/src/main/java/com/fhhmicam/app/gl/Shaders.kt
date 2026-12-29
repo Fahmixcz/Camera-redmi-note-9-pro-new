@@ -1,4 +1,4 @@
-package com.luminacam.app.gl
+package com.fhhmicam.app.gl
 
 object Shaders {
     const val VERTEX = """#version 300 es

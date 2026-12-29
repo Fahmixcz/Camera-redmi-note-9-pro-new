@@ -1,4 +1,4 @@
-package com.luminacam.app.camera
+package com.fhhmicam.app.camera
 
 import android.annotation.SuppressLint
 import android.graphics.ImageFormat

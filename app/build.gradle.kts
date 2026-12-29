@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "com.luminacam.app"
+    namespace = "com.fhhmicam.app"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.luminacam.app"
+        applicationId = "com.fhhmicam.app"
         minSdk = 29
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "1.1.0"
+        versionName = "1.0.0"
     }
 
     val keystore = System.getenv("KEYSTORE_FILE")

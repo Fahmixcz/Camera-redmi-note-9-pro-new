@@ -8,9 +8,9 @@
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="LuminaCam"
+        android:label="fhhmi cam"
         android:largeHeap="true"
-        android:theme="@style/Theme.LuminaCam">
+        android:theme="@style/Theme.FhhmiCam">
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"

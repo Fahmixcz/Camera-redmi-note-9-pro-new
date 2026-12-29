@@ -1,4 +1,4 @@
-package com.luminacam.app.ui
+package com.fhhmicam.app.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -43,15 +43,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.luminacam.app.CameraViewModel
-import com.luminacam.app.R
-import com.luminacam.app.UiState
-import com.luminacam.app.camera.Aspect
-import com.luminacam.app.camera.CaptureMode
-import com.luminacam.app.camera.ColorProfile
-import com.luminacam.app.camera.FlashMode
-import com.luminacam.app.camera.GridMode
-import com.luminacam.app.camera.LensKind
+import com.fhhmicam.app.CameraViewModel
+import com.fhhmicam.app.R
+import com.fhhmicam.app.UiState
+import com.fhhmicam.app.camera.Aspect
+import com.fhhmicam.app.camera.CaptureMode
+import com.fhhmicam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.FlashMode
+import com.fhhmicam.app.camera.GridMode
+import com.fhhmicam.app.camera.LensKind
 import kotlin.math.abs
 import kotlin.math.roundToInt
 

@@ -1,4 +1,4 @@
-package com.luminacam.app.ui
+package com.fhhmicam.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -11,11 +11,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.luminacam.app.CameraViewModel
-import com.luminacam.app.UiState
-import com.luminacam.app.camera.CaptureMode
-import com.luminacam.app.camera.VideoSpec
-import com.luminacam.app.camera.shutterLabel
+import com.fhhmicam.app.CameraViewModel
+import com.fhhmicam.app.UiState
+import com.fhhmicam.app.camera.CaptureMode
+import com.fhhmicam.app.camera.VideoSpec
+import com.fhhmicam.app.camera.shutterLabel
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
