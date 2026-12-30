@@ -38,7 +38,7 @@ class LivePhotoEngine(width: Int, height: Int, withAudio: Boolean) {
      * taken. Call once [LIVE_HALF_US] has passed since the shutter. Works after [release] too.
      */
     fun clip(shutterUs: Long, orientationHint: Int, file: File): Long {
-        val (samples, video, audio) = synchronized<Unit>(ring) {
+        val (samples, video, audio) = synchronized(ring) {
             Triple(ring.toList(), checkNotNull(videoFormat) { "Encoder belum siap" }, audioFormat)
         }
         val keys = samples.filter { it.video && it.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 }
