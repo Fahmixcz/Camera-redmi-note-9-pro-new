@@ -107,7 +107,6 @@ class Camera2Controller(
         rawReader = lens?.rawSize?.takeIf { withRaw }?.let {
             reader(it, ImageFormat.RAW_SENSOR) { image -> onRaw(image) }
         }
-        val outputs = listOfNotNull(preview, jpegReader?.surface, rawReader?.surface).map(::OutputConfiguration)
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 if (current != generation) return
@@ -121,7 +120,9 @@ class Camera2Controller(
                 else onError("Stream configuration rejected by the camera HAL")
             }
         }
+        // Inside runCatching: the preview surface can be abandoned while the camera is still opening.
         runCatching {
+            val outputs = listOfNotNull(preview, jpegReader?.surface, rawReader?.surface).map(::OutputConfiguration)
             camera.createCaptureSession(
                 SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor, callback),
             )
