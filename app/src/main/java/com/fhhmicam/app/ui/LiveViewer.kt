@@ -100,7 +100,7 @@ fun LiveViewer(photo: Uri, onClose: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(effect) {
+    LaunchedEffect(effect, status) {
         if (effect == LiveEffect.EXPOSURE && exposure == null && status.isEmpty()) {
             exposure = withContext(Dispatchers.Default) { average(frames.toList()) }
         }

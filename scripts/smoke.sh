@@ -45,7 +45,7 @@ tap Rana; sleep 10
 [ "$(adb shell ls /sdcard/DCIM/FhhmiCam | grep -c 'MP\.jpg')" -ge 1 ]
 tap 'Open last capture'; sleep 20; shot live-viewer
 tap BOUNCE; shot live-bounce
-tap 'LONG EXPOSURE'; sleep 8; shot live-exposure
+tap 'LONG EXPOSURE'; sleep 45; shot live-exposure
 before=$(media jpg); tap Simpan; sleep 4
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
 tap Selesai; sleep 2
