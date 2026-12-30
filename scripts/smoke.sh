@@ -3,7 +3,7 @@ set -euo pipefail
 pkg=com.fhhmicam.app
 mkdir -p shots
 
-trap 'adb logcat -d > shots/logcat.txt; adb exec-out screencap -p > shots/last.png' EXIT
+trap 'adb logcat -d > shots/logcat.txt; grep -A8 FhhmiCam shots/logcat.txt | grep -v MediaProvider | head -60; adb exec-out screencap -p > shots/last.png' EXIT
 
 find_center() {
   local bounds

@@ -20,6 +20,7 @@ import android.hardware.camera2.CameraManager
 import android.media.MediaActionSound
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
 import android.util.Size
 import android.view.Surface
 import androidx.exifinterface.media.ExifInterface
@@ -406,7 +407,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     val stillUs = engine.clip(shutterUs, hint, clip)
                     saver.rewrite(photo, motionPhoto(saver.read(photo), clip.readBytes(), stillUs))
                 }.also { clip.delete() }
-            }.onFailure { report("Klip Live gagal: ${it.message}") }
+            }.onFailure {
+                Log.w("FhhmiCam", "Live clip", it)
+                report("Klip Live gagal: ${it.message}")
+            }
         }
     }
 
