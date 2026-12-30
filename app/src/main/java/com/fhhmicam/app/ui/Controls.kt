@@ -156,7 +156,8 @@ fun ToolButton(
             description, on, click, size = size.dp,
         )
         else -> Box(
-            Modifier.size(size.dp).glass(CircleShape).clickable(onClick = click),
+            Modifier.size(size.dp).glass(CircleShape).clickable(onClick = click)
+                .semantics { contentDescription = description },
             contentAlignment = Alignment.Center,
         ) { Label(tool.value(state), color, size = 11) }
     }
