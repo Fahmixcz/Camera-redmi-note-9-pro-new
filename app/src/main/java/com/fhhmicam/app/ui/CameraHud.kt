@@ -235,10 +235,10 @@ private fun LensSwitcher(state: UiState, viewModel: CameraViewModel, modifier: M
 }
 
 @Composable
-fun LiveButton(on: Boolean, size: Int, onClick: () -> Unit) {
+fun LiveButton(on: Boolean, diameter: Int, onClick: () -> Unit) {
     val color = if (on) LocalStyle.current.accent else Palette.Text
     Box(
-        Modifier.size(size.dp).glass(CircleShape).clickable(onClick = onClick)
+        Modifier.size(diameter.dp).glass(CircleShape).clickable(onClick = onClick)
             .semantics { contentDescription = "Live Photo" },
         contentAlignment = Alignment.Center,
     ) {
