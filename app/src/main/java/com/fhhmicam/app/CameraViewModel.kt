@@ -174,6 +174,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 surface?.release()
                 surface = Surface(texture)
                 session = null
+                // A new GL surface has forgotten the encoder, so the Live engine has to be attached again.
+                stopLive()
                 sync()
             }
         }
