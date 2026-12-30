@@ -15,9 +15,13 @@ class LivePhotoEngine(width: Int, height: Int, withAudio: Boolean) {
     private val ring = ArrayDeque<Sample>()
     private var videoFormat: MediaFormat? = null
     private var audioFormat: MediaFormat? = null
-    private val encoder =
-        AvEncoder(width, height, 30, 8_000_000, hevc = false, withAudio, 0.5f, ::keep, ::add).also { it.start() }
+    private var keyFrameUs = 0L
+    private val encoder = AvEncoder(width, height, 30, 8_000_000, hevc = false, withAudio, 0.5f, ::keep, ::add)
     val surface get() = encoder.surface
+
+    init {
+        encoder.start()
+    }
 
     private fun keep(isVideo: Boolean, format: MediaFormat) = synchronized<Unit>(ring) {
         if (isVideo) videoFormat = format else audioFormat = format
@@ -27,6 +31,13 @@ class LivePhotoEngine(width: Int, height: Int, withAudio: Boolean) {
         val bytes = ByteArray(info.size)
         data.position(info.offset)
         data.get(bytes)
+        // Encoders count the keyframe interval in frames, so a slow camera (low light) needs it by the clock.
+        if (isVideo && info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) {
+            keyFrameUs = info.presentationTimeUs
+        } else if (isVideo && info.presentationTimeUs - keyFrameUs > 500_000) {
+            keyFrameUs = info.presentationTimeUs
+            encoder.requestKeyFrame()
+        }
         synchronized(ring) {
             ring.addLast(Sample(isVideo, bytes, info.presentationTimeUs, info.flags))
             while (ring.first().timeUs < info.presentationTimeUs - KEEP_US) ring.removeFirst()
