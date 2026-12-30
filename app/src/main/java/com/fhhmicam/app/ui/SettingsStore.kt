@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.fhhmicam.app.camera.Antibanding
 import com.fhhmicam.app.camera.Aspect
@@ -60,6 +61,7 @@ data class Prefs(
     val stabilize: Boolean = false,
     val videoLimitSeconds: Int = 0,
     val live: Boolean = true,
+    val tools: Set<Tool> = setOf(Tool.FLASH, Tool.LIVE),
     val lapseMillis: Int = 500,
     val antibanding: Antibanding = Antibanding.AUTO,
     val volumeKey: VolumeKey = VolumeKey.SHUTTER,
@@ -94,6 +96,7 @@ private val BITRATE = intPreferencesKey("bitrate")
 private val HEVC = booleanPreferencesKey("hevc")
 private val STABILIZE = booleanPreferencesKey("stabilize")
 private val LIVE = booleanPreferencesKey("live_photo")
+private val TOOLS = stringSetPreferencesKey("pinned_tools")
 private val VIDEO_LIMIT = intPreferencesKey("video_limit")
 private val LAPSE = intPreferencesKey("lapse_millis")
 private val ANTIBANDING = stringPreferencesKey("antibanding")
@@ -138,6 +141,7 @@ class SettingsStore(private val context: Context) {
             stabilize = p[STABILIZE] ?: d.stabilize,
             videoLimitSeconds = p[VIDEO_LIMIT] ?: d.videoLimitSeconds,
             live = p[LIVE] ?: d.live,
+            tools = p[TOOLS]?.let { names -> Tool.entries.filter { it.name in names }.toSet() } ?: d.tools,
             lapseMillis = p[LAPSE] ?: d.lapseMillis,
             antibanding = p.enum(ANTIBANDING, d.antibanding),
             volumeKey = p.enum(VOLUME_KEY, d.volumeKey),
@@ -176,6 +180,7 @@ class SettingsStore(private val context: Context) {
             it[STABILIZE] = prefs.stabilize
             it[VIDEO_LIMIT] = prefs.videoLimitSeconds
             it[LIVE] = prefs.live
+            it[TOOLS] = prefs.tools.map(Tool::name).toSet()
             it[LAPSE] = prefs.lapseMillis
             it[ANTIBANDING] = prefs.antibanding.name
             it[VOLUME_KEY] = prefs.volumeKey.name

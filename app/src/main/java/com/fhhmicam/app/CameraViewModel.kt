@@ -709,7 +709,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             state.update { it.copy(message = message) }
             messageTimeout?.cancel()
             messageTimeout = viewModelScope.launch {
-                delay(3000)
+                delay(8_000)
                 state.update { it.copy(message = null) }
             }
         }

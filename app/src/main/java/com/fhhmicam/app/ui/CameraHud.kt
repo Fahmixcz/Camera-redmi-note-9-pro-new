@@ -1,20 +1,14 @@
 package com.fhhmicam.app.ui
 
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,13 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,8 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -61,11 +52,8 @@ import androidx.compose.ui.unit.dp
 import com.fhhmicam.app.CameraViewModel
 import com.fhhmicam.app.R
 import com.fhhmicam.app.UiState
-import com.fhhmicam.app.camera.Aspect
 import com.fhhmicam.app.camera.CaptureMode
-import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.FlashMode
-import com.fhhmicam.app.camera.GridMode
 import com.fhhmicam.app.camera.LensKind
 import com.fhhmicam.app.camera.VideoSpec
 import kotlin.math.abs
@@ -80,20 +68,22 @@ private enum class Sheet { NONE, CONTROLS, MORE }
 @Composable
 fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit, onLive: (Uri) -> Unit) {
     var sheet by rememberSaveable { mutableStateOf(Sheet.NONE) }
+    var expanded by rememberSaveable { mutableStateOf<Tool?>(null) }
+    val settings = {
+        sheet = Sheet.NONE
+        onSettings()
+    }
+    fun open(tool: Tool?) {
+        expanded = tool
+        sheet = Sheet.CONTROLS
+    }
     fun toggle(target: Sheet) {
         sheet = if (sheet == target) Sheet.NONE else target
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Lifts the lens buttons fully inside the 4:3 frame on screens where the bottom deck starts below it.
         val lensGap = (maxHeight - 140.dp - (52.dp + maxWidth * 4f / 3f)).coerceAtLeast(0.dp)
-        Column {
-            TopBar(state, viewModel, sheet == Sheet.CONTROLS, { toggle(Sheet.CONTROLS) }, onSettings)
-            AnimatedVisibility(
-                sheet == Sheet.CONTROLS,
-                enter = expandVertically(spring(0.78f, 420f)) + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) { ControlSheet(state, viewModel, onSettings) }
-        }
+        TopBar(state, viewModel, settings, ::open)
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -102,14 +92,34 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit
             if (sheet == Sheet.MORE) {
                 MoreGrid(state) {
                     sheet = Sheet.NONE
-                    if (it == null) viewModel.toggleFullRes() else viewModel.setMode(it)
+                    viewModel.setMode(it)
                 }
+            } else if (sheet == Sheet.CONTROLS) {
+                ControlPanel(state, viewModel, expanded, { expanded = it }, settings) { sheet = Sheet.NONE }
             } else {
                 ModeControls(state, viewModel)
-                LensSwitcher(state, viewModel, Modifier.padding(bottom = lensGap))
+                Box(Modifier.fillMaxWidth().padding(bottom = lensGap)) {
+                    LensSwitcher(state, viewModel, Modifier.align(Alignment.Center))
+                    Box(
+                        Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(40.dp).glass(CircleShape)
+                            .clickable { open(null) }.semantics { contentDescription = "Kontrol" },
+                        contentAlignment = Alignment.Center,
+                    ) { SixDots(Palette.Text) }
+                }
             }
             Column(
-                Modifier.fillMaxWidth().background(Palette.Black.copy(alpha = 0.55f)).padding(bottom = 12.dp),
+                Modifier.fillMaxWidth().background(Palette.Black.copy(alpha = 0.55f)).padding(bottom = 12.dp)
+                    // As on iOS: swipe up from the mode names for the controls, down to put them away.
+                    .pointerInput(Unit) {
+                        var travel = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { travel = 0f },
+                            onDragEnd = {
+                                if (travel < -32.dp.toPx()) open(null)
+                                else if (travel > 32.dp.toPx()) sheet = Sheet.NONE
+                            },
+                        ) { _, delta -> travel += delta }
+                    },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
@@ -120,13 +130,7 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit
 }
 
 @Composable
-private fun TopBar(
-    state: UiState,
-    viewModel: CameraViewModel,
-    open: Boolean,
-    onChevron: () -> Unit,
-    onSettings: () -> Unit,
-) {
+private fun TopBar(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit, onExpand: (Tool?) -> Unit) {
     val prefs = state.prefs
     Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp)) {
         Row(
@@ -134,38 +138,15 @@ private fun TopBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconChip(
-                if (state.flash == FlashMode.OFF) R.drawable.ic_flash_off else R.drawable.ic_flash,
-                "Flash ${state.flash.label}", state.flash != FlashMode.OFF, viewModel::cycleFlash, size = 36.dp,
-            )
+            Tool.entries.filter { it in prefs.tools && it.availableIn(state.mode) }.forEach {
+                ToolButton(it, state, viewModel, 36, onSettings) { onExpand(it) }
+            }
             if (state.flash == FlashMode.AUTO || state.flash == FlashMode.TORCH) {
                 Label(state.flash.label, LocalStyle.current.accent, size = 11)
             }
-            if (state.mode == CaptureMode.PHOTO) {
-                Chip("HDR", state.hdr, viewModel::toggleHdr)
-                LiveButton(prefs.live) { viewModel.setPrefs(prefs.copy(live = !prefs.live)) }
-            }
             if (state.manual.ev != 0f) Chip("%+.1f".format(state.manual.ev), true) { viewModel.setEv(0f) }
         }
-        Box(
-            Modifier.align(Alignment.Center).size(28.dp).glass(CircleShape).clickable(onClick = onChevron)
-                .semantics { contentDescription = "Kontrol" },
-            contentAlignment = Alignment.Center,
-        ) {
-            val color = if (open) LocalStyle.current.accent else Palette.Text
-            Canvas(Modifier.size(12.dp, 6.dp)) {
-                val tip = if (open) size.height else 0f
-                val ends = size.height - tip
-                val width = 1.5.dp.toPx()
-                drawLine(color, center.copy(x = 0f, y = ends), center.copy(y = tip), width)
-                drawLine(color, center.copy(y = tip), center.copy(x = size.width, y = ends), width)
-            }
-        }
-        Row(
-            Modifier.align(Alignment.CenterEnd),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Box(Modifier.align(Alignment.CenterEnd)) {
             if (state.mode == CaptureMode.VIDEO || state.mode == CaptureMode.CINEMA) {
                 Chip(prefs.videoSpec.label, false) {
                     viewModel.setPrefs(prefs.copy(videoSpec = VideoSpec.entries.next(prefs.videoSpec)))
@@ -173,112 +154,37 @@ private fun TopBar(
             } else if (!state.mode.video && state.mode.frames == 1) {
                 Chip(prefs.format.label, prefs.format.ordinal > 0, viewModel::cycleFormat)
             }
-            Chip(if (prefs.ios) "Glass" else "Pro", false) { viewModel.setPrefs(prefs.copy(ios = !prefs.ios)) }
-            IconChip(R.drawable.ic_settings, "Setelan", false, onSettings, size = 36.dp)
         }
     }
 }
 
+@Composable
+fun SixDots(color: Color) {
+    Canvas(Modifier.padding(10.dp).size(20.dp)) {
+        repeat(6) {
+            drawCircle(color, 2.dp.toPx(), Offset(size.width * (it % 3 * 0.4f + 0.1f), size.height * (it / 3 * 0.4f + 0.3f)))
+        }
+    }
+}
+
+/** Modes outside the bar. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ControlSheet(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit) {
-    val prefs = state.prefs
-    val set = viewModel::setPrefs
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).glass(RoundedCornerShape(24.dp)).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (!state.mode.video && state.mode != CaptureMode.SQUARE) {
-            Setting("Rasio") { Aspect.entries.forEach { Chip(it.label, it == prefs.aspect) { set(prefs.copy(aspect = it)) } } }
-        }
-        if (!state.mode.video) {
-            Setting("Timer") {
-                listOf(0, 3, 5, 10).forEach {
-                    Chip(if (it == 0) "Off" else "${it}s", it == state.timerSeconds) { viewModel.setTimer(it) }
-                }
-            }
-        }
-        FilterStrip(state, viewModel)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip("Garis bantu ${prefs.grid.label}", prefs.grid != GridMode.OFF) {
-                set(prefs.copy(grid = GridMode.entries.next(prefs.grid)))
-            }
-            Chip("Puncak fokus", prefs.peaking) { set(prefs.copy(peaking = !prefs.peaking)) }
-            Chip("Zebra ${prefs.zebra.label}", prefs.zebra != Zebra.OFF) {
-                set(prefs.copy(zebra = Zebra.entries.next(prefs.zebra)))
-            }
-            Chip("False color", prefs.falseColor) { set(prefs.copy(falseColor = !prefs.falseColor)) }
-            Chip("Tilt-shift", prefs.tiltShift) { set(prefs.copy(tiltShift = !prefs.tiltShift)) }
-            Chip("Bingkai film", prefs.cinemaFrame) { set(prefs.copy(cinemaFrame = !prefs.cinemaFrame)) }
-            if (state.mode.video) {
-                Chip("Stabilisasi", prefs.stabilize) { set(prefs.copy(stabilize = !prefs.stabilize)) }
-            }
-            Chip("Setelan", false, onSettings)
-        }
-        val stops = (-9..9).map { it / 3f }
-        Dial("EV", stops.map { "%+.1f".format(it) }, ((state.manual.ev * 3).roundToInt() + 9).coerceIn(0, 18)) {
-            viewModel.setEv(stops[it])
-        }
-    }
-}
-
-@Composable
-private fun FilterStrip(state: UiState, viewModel: CameraViewModel) {
-    val thumbnails by viewModel.renderer.thumbnails.collectAsState()
-    DisposableEffect(Unit) {
-        viewModel.wantThumbnails(true)
-        onDispose { viewModel.wantThumbnails(false) }
-    }
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ColorProfile.entries.forEach { profile ->
-            val active = profile == state.prefs.profile
-            Column(
-                Modifier.clickable { viewModel.setPrefs(state.prefs.copy(profile = profile)) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                val shape = RoundedCornerShape(10.dp)
-                val accent = if (active) LocalStyle.current.accent else Palette.Border
-                Box(Modifier.size(56.dp).clip(shape).background(Palette.Surface).border(1.5.dp, accent, shape)) {
-                    thumbnails.getOrNull(profile.ordinal)?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) }
-                }
-                Label(profile.label, if (active) LocalStyle.current.accent else Palette.Text, size = 11)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Setting(name: String, options: @Composable () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Label(name, Palette.Faded, Modifier.width(52.dp), size = 12)
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) { options() }
-    }
-}
-
-/** Modes outside the bar; null stands for the 64MP toggle. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MoreGrid(state: UiState, onPick: (CaptureMode?) -> Unit) {
+private fun MoreGrid(state: UiState, onPick: (CaptureMode) -> Unit) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).glass(RoundedCornerShape(24.dp)).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         maxItemsInEachRow = 3,
     ) {
-        (CaptureMode.entries.filterNot { it.primary } + null).forEach { mode ->
-            val active = if (mode == null) state.fullRes else mode == state.mode
+        CaptureMode.entries.filterNot { it.primary }.forEach { mode ->
+            val active = mode == state.mode
             Box(
                 Modifier.size(104.dp, 56.dp).clip(RoundedCornerShape(14.dp))
                     .background(Palette.Black.copy(alpha = 0.35f))
                     .clickable { onPick(mode) },
                 contentAlignment = Alignment.Center,
-            ) { Label(mode?.label ?: "64MP", if (active) LocalStyle.current.accent else Palette.Text, size = 11) }
+            ) { Label(mode.label, if (active) LocalStyle.current.accent else Palette.Text, size = 11) }
         }
     }
 }
@@ -329,10 +235,10 @@ private fun LensSwitcher(state: UiState, viewModel: CameraViewModel, modifier: M
 }
 
 @Composable
-private fun LiveButton(on: Boolean, onClick: () -> Unit) {
+fun LiveButton(on: Boolean, size: Int, onClick: () -> Unit) {
     val color = if (on) LocalStyle.current.accent else Palette.Text
     Box(
-        Modifier.size(36.dp).glass(CircleShape).clickable(onClick = onClick)
+        Modifier.size(size.dp).glass(CircleShape).clickable(onClick = onClick)
             .semantics { contentDescription = "Live Photo" },
         contentAlignment = Alignment.Center,
     ) {

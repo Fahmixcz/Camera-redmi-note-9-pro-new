@@ -76,12 +76,14 @@ before=$(media jpg); tap Rana; sleep 12
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
 
 tap FOTO; tap Kontrol; tap 'Tilt-shift'; shot tilt-shift; tap 'Tilt-shift'; tap Kontrol
-tap Glass; shot pro-theme; alive
-tap Pro
+tap Kontrol; tap Glass; shot pro-theme; alive
+tap Pro; tap Edit; tap Timer; tap Beres; tap Kontrol; shot pinned
+find_center Timer; alive
+tap Kontrol; tap Edit; tap Timer; tap Beres; tap Kontrol
 
-tap Kontrol; tap '16:9'; tap 'Teal-Amber'; shot drawer; tap Kontrol
+tap Kontrol; tap Rasio; tap '16:9'; tap Gaya; tap 'Teal-Amber'; shot drawer; tap Kontrol
 tap Kontrol; tap 'False color'; shot false-color; tap 'False color'; tap Kontrol
-tap Setelan; shot settings; tap 'Tambah info waktu di foto'; tap Selesai; alive
+tap Kontrol; tap Setelan; shot settings; tap 'Tambah info waktu di foto'; tap Selesai; alive
 before=$(media jpg)
 tap Rana; sleep 10; shot watermark
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
