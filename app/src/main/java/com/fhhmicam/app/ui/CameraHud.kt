@@ -1,5 +1,6 @@
 package com.fhhmicam.app.ui
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -65,14 +69,16 @@ import com.fhhmicam.app.camera.GridMode
 import com.fhhmicam.app.camera.LensKind
 import com.fhhmicam.app.camera.VideoSpec
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.roundToInt
 
 private val MODE_WIDTH = 104.dp
+private val ZOOM_SLOT = 38.dp
 
 private enum class Sheet { NONE, CONTROLS, MORE }
 
 @Composable
-fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit) {
+fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit, onLive: (Uri) -> Unit) {
     var sheet by rememberSaveable { mutableStateOf(Sheet.NONE) }
     fun toggle(target: Sheet) {
         sheet = if (sheet == target) Sheet.NONE else target
@@ -107,7 +113,7 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
-                Deck(state, viewModel)
+                Deck(state, viewModel, onLive)
             }
         }
     }
@@ -135,7 +141,10 @@ private fun TopBar(
             if (state.flash == FlashMode.AUTO || state.flash == FlashMode.TORCH) {
                 Label(state.flash.label, LocalStyle.current.accent, size = 11)
             }
-            if (state.mode == CaptureMode.PHOTO) Chip("HDR", state.hdr, viewModel::toggleHdr)
+            if (state.mode == CaptureMode.PHOTO) {
+                Chip("HDR", state.hdr, viewModel::toggleHdr)
+                LiveButton(prefs.live) { viewModel.setPrefs(prefs.copy(live = !prefs.live)) }
+            }
             if (state.manual.ev != 0f) Chip("%+.1f".format(state.manual.ev), true) { viewModel.setEv(0f) }
         }
         Box(
@@ -276,36 +285,66 @@ private fun MoreGrid(state: UiState, onPick: (CaptureMode?) -> Unit) {
 
 @Composable
 private fun LensSwitcher(state: UiState, viewModel: CameraViewModel, modifier: Modifier) {
-    val options = listOf(
-        LensKind.ULTRAWIDE to 1f, LensKind.MAIN to 1f, LensKind.MAIN to 2f,
-    ).filter { (kind, _) -> state.lenses.any { it.kind == kind } }
     if (state.lensKind == LensKind.FRONT || state.lensKind == LensKind.MACRO) return
+    val main = state.lenses.firstOrNull { it.kind == LensKind.MAIN } ?: return
     val haptics = LocalHapticFeedback.current
-    // The pill nearest below the pinch zoom shows the live factor.
-    val selected = options.lastOrNull { (kind, zoom) -> kind == state.lensKind && state.zoom >= zoom }
-    Row(
-        modifier.glass(CircleShape).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val wide = main.minZoom < 1f || state.lenses.any { it.kind == LensKind.ULTRAWIDE }
+    val steps = listOf(1f, 2f, 3f, 6f).filter { it <= main.maxZoom.coerceAtLeast(1f) }
+    val onWide = state.lensKind == LensKind.ULTRAWIDE || state.zoom < 1f
+    val selected = if (onWide) 0 else steps.indexOfLast { state.zoom >= it - 0.001f } + 1
+    val offset by animateDpAsState(ZOOM_SLOT * selected, spring(0.72f, 420f), label = "zoom slide")
+    fun pick(action: () -> Unit) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        action()
+    }
+    Box(
+        modifier.glass(CircleShape).padding(3.dp).pointerInput(Unit) {
+            detectHorizontalDragGestures { _, delta -> viewModel.pinch(exp(delta / 160.dp.toPx())) }
+        },
     ) {
-        options.forEach { option ->
-            val (kind, zoom) = option
-            val active = option == selected
-            val label = when {
-                active && abs(state.zoom - zoom) > 0.05f -> "%.1f×".format(state.zoom)
-                kind == LensKind.ULTRAWIDE -> ".6"
-                zoom == 2f -> "2"
-                else -> if (active) "1×" else "1"
-            }
-            val size by animateDpAsState(if (active) 38.dp else 30.dp, spring(0.78f, 420f), label = "zoom size")
-            Box(
-                Modifier.size(size).clip(CircleShape).background(Palette.Black.copy(alpha = 0.6f))
-                    .clickable {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        viewModel.selectLens(kind, zoom)
+        Box(Modifier.offset(x = offset).size(ZOOM_SLOT).clip(CircleShape).background(Palette.Black.copy(alpha = 0.65f)))
+        Row {
+            (listOf(null) + steps).forEachIndexed { index, step ->
+                val active = index == selected
+                val preset = step?.roundToInt()?.toString() ?: ".5"
+                val label = when {
+                    active && step != null && abs(state.zoom - step) > 0.05f -> "%.1f×".format(state.zoom)
+                    active -> "$preset×"
+                    else -> preset
+                }
+                val color = when {
+                    active -> LocalStyle.current.accent
+                    step == null && !wide -> Palette.Dim
+                    else -> Palette.Text
+                }
+                Box(
+                    Modifier.size(ZOOM_SLOT).clip(CircleShape).clickable {
+                        pick { if (step == null) viewModel.selectWide() else viewModel.selectLens(LensKind.MAIN, step) }
                     },
-                contentAlignment = Alignment.Center,
-            ) { Label(label, if (active) LocalStyle.current.accent else Palette.Text, bold = active, size = 11) }
+                    contentAlignment = Alignment.Center,
+                ) { Label(label, color, bold = active, size = 11) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveButton(on: Boolean, onClick: () -> Unit) {
+    val color = if (on) LocalStyle.current.accent else Palette.Text
+    Box(
+        Modifier.size(36.dp).glass(CircleShape).clickable(onClick = onClick)
+            .semantics { contentDescription = "Live Photo" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(20.dp)) {
+            val line = 1.3.dp.toPx()
+            drawCircle(color, size.minDimension * 0.12f)
+            drawCircle(color, size.minDimension * 0.28f, style = Stroke(line))
+            drawCircle(
+                color, size.minDimension * 0.46f,
+                style = Stroke(line, pathEffect = PathEffect.dashPathEffect(floatArrayOf(line, line * 1.6f))),
+            )
+            if (!on) drawLine(color, Offset.Zero, Offset(size.width, size.height), line)
         }
     }
 }
@@ -345,9 +384,9 @@ private fun ModeBar(mode: CaptureMode, onMode: (CaptureMode) -> Unit, onStep: (I
 }
 
 @Composable
-private fun Deck(state: UiState, viewModel: CameraViewModel) {
+private fun Deck(state: UiState, viewModel: CameraViewModel, onLive: (Uri) -> Unit) {
     Box(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 32.dp)) {
-        Box(Modifier.align(Alignment.CenterStart)) { GalleryThumbnail(state.lastMedia) }
+        Box(Modifier.align(Alignment.CenterStart)) { GalleryThumbnail(state.lastMedia, onLive) }
         Box(Modifier.align(Alignment.Center)) { Shutter(state) { viewModel.shutter() } }
         Box(Modifier.align(Alignment.CenterEnd)) {
             if (state.recording) {

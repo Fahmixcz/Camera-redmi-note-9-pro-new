@@ -82,6 +82,8 @@ class Lens(
     val evStep: Float,
     val fpsRanges: List<Range<Int>>,
     val maxZoom: Float,
+    /** Below 1 when the main camera switches to its ultrawide sensor through the zoom ratio. */
+    val minZoom: Float,
 ) {
     val isFront get() = kind == LensKind.FRONT
 

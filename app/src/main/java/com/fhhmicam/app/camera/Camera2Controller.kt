@@ -19,6 +19,7 @@ import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Range
@@ -290,6 +291,9 @@ class Camera2Controller(
         }
 
         builder.set(CaptureRequest.SCALER_CROP_REGION, cropRegion(lens))
+        if (Build.VERSION.SDK_INT >= 30 && params.zoom < 1f && lens.minZoom < 1f) {
+            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, params.zoom.coerceAtLeast(lens.minZoom))
+        }
     }
 
     private fun cropRegion(lens: Lens): Rect {

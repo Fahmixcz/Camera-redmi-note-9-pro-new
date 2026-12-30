@@ -23,6 +23,11 @@ class DngSaver(private val context: Context) {
     fun saveJpeg(name: String, bytes: ByteArray): Uri =
         write("$name.jpg", "image/jpeg") { it.write(bytes) }
 
+    fun read(uri: Uri): ByteArray = checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+
+    fun rewrite(uri: Uri, bytes: ByteArray) =
+        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+
     fun saveDng(
         name: String,
         characteristics: CameraCharacteristics,

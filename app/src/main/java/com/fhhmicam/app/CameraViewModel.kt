@@ -36,6 +36,8 @@ import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.FlashMode
 import com.fhhmicam.app.camera.Lens
 import com.fhhmicam.app.camera.LensKind
+import com.fhhmicam.app.camera.LIVE_HALF_US
+import com.fhhmicam.app.camera.LivePhotoEngine
 import com.fhhmicam.app.camera.ManualControls
 import com.fhhmicam.app.camera.OutputFormat
 import com.fhhmicam.app.camera.StillCapture
@@ -43,6 +45,7 @@ import com.fhhmicam.app.camera.VideoRecorderEngine
 import com.fhhmicam.app.camera.VideoSpec
 import com.fhhmicam.app.camera.captureName
 import com.fhhmicam.app.camera.findDocument
+import com.fhhmicam.app.camera.motionPhoto
 import com.fhhmicam.app.camera.pixels
 import com.fhhmicam.app.gl.CameraGLRenderer
 import com.fhhmicam.app.gl.Effect
@@ -63,6 +66,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -136,6 +140,8 @@ data class UiState(
 
 private const val PLAYBACK_FPS = 30
 
+private data class LiveConfig(val preview: Size, val lensId: String, val unmirror: Boolean)
+
 private data class SessionConfig(val lensId: String, val preview: Size, val still: Size?, val fps: Int)
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
@@ -155,6 +161,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var surface: Surface? = null
     private var session: SessionConfig? = null
     private var recorder: VideoRecorderEngine? = null
+    private var live: LivePhotoEngine? = null
+    private var liveConfig: LiveConfig? = null
     private var recordingClock: Job? = null
     private var countdown: Job? = null
     private var messageTimeout: Job? = null
@@ -186,6 +194,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         countdown?.cancel()
         state.update { it.copy(countdown = 0) }
         stopRecording()
+        stopLive()
         controller.close()
         session = null
         surface?.release()
@@ -254,7 +263,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setManual(manual: ManualControls) = adjust { it.copy(manual = manual) }
     fun pinch(factor: Float) = adjust {
-        it.copy(zoom = (it.zoom * factor).coerceIn(1f, minOf(8f, it.lens?.maxZoom ?: 1f).coerceAtLeast(1f)))
+        it.copy(zoom = (it.zoom * factor).coerceIn(it.lens?.minZoom ?: 1f, minOf(8f, it.lens?.maxZoom ?: 1f).coerceAtLeast(1f)))
     }
 
     fun stepMode(step: Int) {
@@ -352,6 +361,65 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             renderer.setBufferSize(config.preview)
             controller.open(s.lens!!, surface, config.still, config.fps, s.params)
         }
+        syncLive(s, config.preview)
+    }
+
+    private fun syncLive(s: UiState, preview: Size) {
+        val lens = s.lens ?: return
+        val wanted = LiveConfig(preview, lens.id, lens.isFront && !s.prefs.mirrorFront)
+            .takeIf { s.prefs.live && s.mode == CaptureMode.PHOTO }
+        if (wanted == liveConfig) return
+        stopLive()
+        // Remembered even if the encoder fails, so every later sync does not retry it.
+        liveConfig = wanted
+        if (wanted == null) return
+        // A full preview-size encode is wasted on a 3 s clip and heats the phone.
+        val scale = minOf(1f, 1440f / maxOf(preview.width, preview.height))
+        val width = (preview.width * scale).toInt() and 15.inv()
+        val height = (preview.height * scale).toInt() and 15.inv()
+        runCatching { LivePhotoEngine(width, height, microphoneGranted()) }
+            .onSuccess {
+                live = it
+                renderer.startEncoding(it.surface, width, height, wanted.unmirror, 0, 0)
+            }
+            .onFailure { report("Live Photo tidak tersedia: ${it.message}") }
+    }
+
+    private fun stopLive() {
+        liveConfig = null
+        val engine = live ?: return
+        live = null
+        renderer.stopEncoding()
+        engine.release()
+    }
+
+    private fun microphoneGranted() =
+        context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Waits for the second half of the clip, then turns the saved JPEG into a motion photo. */
+    private fun attachClip(engine: LivePhotoEngine, photo: Uri, shutterUs: Long, hint: Int) {
+        viewModelScope.launch {
+            delay(((shutterUs + LIVE_HALF_US - System.nanoTime() / 1000) / 1000 + 200).coerceAtLeast(0))
+            withContext(Dispatchers.IO) {
+                val clip = File.createTempFile("live", ".mp4", context.cacheDir)
+                runCatching {
+                    val stillUs = engine.clip(shutterUs, hint, clip)
+                    saver.rewrite(photo, motionPhoto(saver.read(photo), clip.readBytes(), stillUs))
+                }.also { clip.delete() }
+            }.onFailure { report("Klip Live gagal: ${it.message}") }
+        }
+    }
+
+    private fun videoHint(lens: Lens) = (90 + (if (lens.isFront) -1 else 1) * orientation.rotation + 360) % 360
+
+    fun selectWide() {
+        val lenses = state.value.lenses
+        val main = lenses.firstOrNull { it.kind == LensKind.MAIN } ?: return
+        when {
+            lenses.any { it.kind == LensKind.ULTRAWIDE } -> selectLens(LensKind.ULTRAWIDE)
+            main.minZoom < 1f -> selectLens(LensKind.MAIN, main.minZoom)
+            else -> report("HP ini tidak membuka lensa ultrawide untuk aplikasi lain")
+        }
     }
 
     fun shutter(burst: Boolean = false, minTimer: Int = 0) {
@@ -392,6 +460,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 if (frame == 1 || !stacking) click()
                 state.update { it.copy(shots = it.shots + 1) }
+                val clip = live?.takeIf { kind == CaptureMode.PHOTO && s.prefs.format != OutputFormat.RAW }
+                val shutterUs = System.nanoTime() / 1000
+                val hint = videoHint(lens)
                 val capture = capture(if (kind.frames > 1) OutputFormat.JPG else s.prefs.format, rotation)
                 if (capture == null) {
                     report("Pengambilan gagal")
@@ -405,12 +476,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             stack = blend(stack, jpeg, frame, kind)
                             null
                         } else {
-                            save(s, lens, capture, rotation, kind.frames > 1)
+                            save(s, lens, capture, rotation, kind.frames > 1, clip != null)
                         }
                     }
                 }
                 result.exceptionOrNull()?.let { report("Gagal menyimpan: ${it.message}") }
-                result.getOrNull()?.let { uri -> state.update { it.copy(lastMedia = uri) } }
+                result.getOrNull()?.let { uri ->
+                    state.update { it.copy(lastMedia = uri) }
+                    if (clip != null) attachClip(clip, uri, shutterUs, hint)
+                }
                 if (result.isFailure) break
             }
             stack?.let { bitmap ->
@@ -444,13 +518,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         return stack
     }
 
-    private fun save(s: UiState, lens: Lens, capture: StillCapture, rotation: Int, series: Boolean): Uri? {
+    private fun save(s: UiState, lens: Lens, capture: StillCapture, rotation: Int, series: Boolean, motion: Boolean): Uri? {
         val name = captureName()
         var latest: Uri? = null
         capture.raw.use { raw ->
             if (raw != null) latest = saver.saveDng(name, lens.characteristics, capture.result, raw, rotation)
         }
-        capture.jpeg?.let { latest = saveJpeg(name, process(it, s) ?: it, it) }
+        capture.jpeg?.let { latest = saveJpeg(if (motion) "${name}MP" else name, process(it, s) ?: it, it) }
         if (!series && s.prefs.format != OutputFormat.JPG && capture.raw == null) {
             report("RAW tidak tersedia, hanya JPG")
         }
@@ -569,10 +643,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val s = state.value
         val lens = s.lens ?: return
         val size = session?.preview ?: return
-        val hint = (90 + (if (lens.isFront) -1 else 1) * orientation.rotation + 360) % 360
+        val hint = videoHint(lens)
         val silent = s.mode == CaptureMode.SLOMO || s.mode == CaptureMode.TIMELAPSE
-        val withAudio = !silent &&
-            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val withAudio = !silent && microphoneGranted()
         val engine = VideoRecorderEngine(context)
         val fps = if (silent) PLAYBACK_FPS else s.prefs.videoSpec.fps
         runCatching {

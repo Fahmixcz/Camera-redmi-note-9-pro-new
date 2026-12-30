@@ -1,6 +1,7 @@
 package com.fhhmicam.app.ui
 
 import android.content.Context
+import android.net.Uri
 import android.opengl.GLSurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -48,6 +49,7 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
     val state by viewModel.state.collectAsState()
     val prefs = state.prefs
     var settings by rememberSaveable { mutableStateOf(false) }
+    var viewing by rememberSaveable { mutableStateOf<Uri?>(null) }
     val style = if (prefs.ios) {
         Style(Color(prefs.accent.argb), IosStyle.font, IosStyle.shape, prefs.glass.tint)
     } else {
@@ -86,7 +88,11 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = blink.value }.background(Palette.Black))
                 Status(state, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
             }
-            CameraHud(state, viewModel) { settings = true }
+            CameraHud(state, viewModel, onSettings = { settings = true }, onLive = { viewing = it })
+            viewing?.let {
+                BackHandler { viewing = null }
+                LiveViewer(it) { viewing = null }
+            }
             if (settings) {
                 BackHandler { settings = false }
                 SettingsScreen(state, viewModel::setPrefs) { settings = false }
@@ -103,6 +109,13 @@ private fun Status(state: UiState, modifier: Modifier) {
                 "%02d:%02d".format(it / 60, it % 60),
                 modifier = Modifier.background(Palette.Red, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
                 bold = true,
+            )
+        }
+        if (state.prefs.live && state.mode == CaptureMode.PHOTO) {
+            Label(
+                "LIVE", Palette.Black,
+                Modifier.background(LocalStyle.current.accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                size = 11,
             )
         }
         if (state.exposureLocked) {

@@ -5,6 +5,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics as C
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.os.Build
 import android.util.Range
 import kotlin.math.atan
 
@@ -12,7 +13,7 @@ class CameraLensManager(private val manager: CameraManager) {
 
     fun probe(): List<Lens> {
         // MIUI/HyperOS omits auxiliary sensors from cameraIdList, yet they answer to direct ids.
-        val ids = (manager.cameraIdList.toList() + (0..10).map(Int::toString) + (20..25).map(Int::toString)).distinct()
+        val ids = (manager.cameraIdList.toList() + (0..63).map(Int::toString)).distinct()
         val cameras = ids.mapNotNull { id ->
             runCatching { manager.getCameraCharacteristics(id) }.getOrNull()?.let { id to it }
         }.filter { (_, c) -> c.get(C.SCALER_STREAM_CONFIGURATION_MAP) != null }
@@ -77,6 +78,7 @@ class CameraLensManager(private val manager: CameraManager) {
             evStep = c.get(C.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f,
             fpsRanges = c.get(C.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty().toList(),
             maxZoom = c.get(C.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f,
+            minZoom = if (Build.VERSION.SDK_INT >= 30) c.get(C.CONTROL_ZOOM_RATIO_RANGE)?.lower ?: 1f else 1f,
         )
     }
 }

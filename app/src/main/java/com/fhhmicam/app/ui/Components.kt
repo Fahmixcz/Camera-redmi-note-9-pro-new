@@ -1,8 +1,10 @@
 package com.fhhmicam.app.ui
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.MediaStore
 import android.util.Size
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -204,7 +206,7 @@ fun Dial(name: String, labels: List<String>, index: Int, onIndex: (Int) -> Unit)
 }
 
 @Composable
-fun GalleryThumbnail(media: Uri?) {
+fun GalleryThumbnail(media: Uri?, onLive: (Uri) -> Unit) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(null, media) {
         value = withContext(Dispatchers.IO) {
@@ -219,8 +221,9 @@ fun GalleryThumbnail(media: Uri?) {
             .background(Palette.Surface)
             .border(1.dp, Palette.Border, RoundedCornerShape(12.dp))
             .clickable(enabled = media != null) {
-                val view = Intent(Intent.ACTION_VIEW, media).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                failed = runCatching { context.startActivity(view) }.isFailure
+                val target = media ?: return@clickable
+                if (displayName(context, target)?.endsWith("MP.jpg") == true) onLive(target)
+                else failed = !openExternally(context, target)
             }
             .semantics { contentDescription = "Open last capture" },
         contentAlignment = Alignment.Center,
@@ -229,6 +232,15 @@ fun GalleryThumbnail(media: Uri?) {
         if (failed) Label("No app", Palette.Red, size = 10)
     }
 }
+
+fun openExternally(context: Context, media: Uri): Boolean {
+    val view = Intent(Intent.ACTION_VIEW, media).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return runCatching { context.startActivity(view) }.isSuccess
+}
+
+private fun displayName(context: Context, media: Uri): String? =
+    context.contentResolver.query(media, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
 
 @Composable
 fun ChipRow(content: @Composable () -> Unit) {

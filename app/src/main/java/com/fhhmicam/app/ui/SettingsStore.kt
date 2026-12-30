@@ -59,6 +59,7 @@ data class Prefs(
     val hevc: Boolean = false,
     val stabilize: Boolean = false,
     val videoLimitSeconds: Int = 0,
+    val live: Boolean = true,
     val lapseMillis: Int = 500,
     val antibanding: Antibanding = Antibanding.AUTO,
     val volumeKey: VolumeKey = VolumeKey.SHUTTER,
@@ -92,6 +93,7 @@ private val VIDEO_SPEC = stringPreferencesKey("video_spec")
 private val BITRATE = intPreferencesKey("bitrate")
 private val HEVC = booleanPreferencesKey("hevc")
 private val STABILIZE = booleanPreferencesKey("stabilize")
+private val LIVE = booleanPreferencesKey("live_photo")
 private val VIDEO_LIMIT = intPreferencesKey("video_limit")
 private val LAPSE = intPreferencesKey("lapse_millis")
 private val ANTIBANDING = stringPreferencesKey("antibanding")
@@ -135,6 +137,7 @@ class SettingsStore(private val context: Context) {
             hevc = p[HEVC] ?: d.hevc,
             stabilize = p[STABILIZE] ?: d.stabilize,
             videoLimitSeconds = p[VIDEO_LIMIT] ?: d.videoLimitSeconds,
+            live = p[LIVE] ?: d.live,
             lapseMillis = p[LAPSE] ?: d.lapseMillis,
             antibanding = p.enum(ANTIBANDING, d.antibanding),
             volumeKey = p.enum(VOLUME_KEY, d.volumeKey),
@@ -172,6 +175,7 @@ class SettingsStore(private val context: Context) {
             it[HEVC] = prefs.hevc
             it[STABILIZE] = prefs.stabilize
             it[VIDEO_LIMIT] = prefs.videoLimitSeconds
+            it[LIVE] = prefs.live
             it[LAPSE] = prefs.lapseMillis
             it[ANTIBANDING] = prefs.antibanding.name
             it[VOLUME_KEY] = prefs.volumeKey.name
