@@ -107,7 +107,7 @@ tap POTRET; tap 'MALAM HARI'; sleep 3; shot night; tap Rana; sleep 30
 tap TREN; sleep 3; shot trend; before=$(media jpg)
 tap Rana; sleep 12
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
-tap 'Photobooth 4x'; sleep 2; tap Rana; sleep 45; shot booth
+find_center 'Digicam 2000'; adb shell input swipe 1000 $cy 80 $cy 200; sleep 2; tap 'Photobooth 4x'; sleep 2; tap Rana; sleep 45; shot booth
 [ "$(media jpg)" -eq $((before + 2)) ]; alive
 before=$(($(media jpg) - 1))
 
