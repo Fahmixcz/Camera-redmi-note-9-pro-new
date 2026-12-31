@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.fhhmicam.app.CameraViewModel
 import com.fhhmicam.app.UiState
 import com.fhhmicam.app.camera.CaptureMode
+import com.fhhmicam.app.camera.Look
 import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.shutterLabel
 import kotlin.math.abs
@@ -41,7 +42,7 @@ private enum class Param(val label: String) { SHUTTER("SS"), ISO("ISO"), FOCUS("
 fun ModeControls(state: UiState, viewModel: CameraViewModel) {
     val controlled = listOf(
         CaptureMode.VIDEO, CaptureMode.TIMELAPSE, CaptureMode.PRO, CaptureMode.MACRO,
-        CaptureMode.PORTRAIT, CaptureMode.CINEMA, CaptureMode.DOCUMENT,
+        CaptureMode.PORTRAIT, CaptureMode.CINEMA, CaptureMode.DOCUMENT, CaptureMode.TREND,
     )
     if (state.mode !in controlled) return
     Column(
@@ -74,6 +75,11 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
                             viewModel.setPrefs(state.prefs.copy(beauty = !state.prefs.beauty))
                         }
                     }
+                }
+            }
+            CaptureMode.TREND -> ChipRow {
+                Look.trends.forEach {
+                    Chip(it.label, it == state.prefs.trend) { viewModel.setPrefs(state.prefs.copy(trend = it)) }
                 }
             }
             CaptureMode.DOCUMENT -> ChipRow {

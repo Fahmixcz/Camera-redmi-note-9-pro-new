@@ -104,6 +104,13 @@ before=$(media jpg)
 tap POTRET; tap 'MALAM HARI'; sleep 3; shot night; tap Rana; sleep 30
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
 
+tap TREN; sleep 3; shot trend; before=$(media jpg)
+tap Rana; sleep 12
+[ "$(media jpg)" -eq $((before + 1)) ]; alive
+tap 'Photobooth 4x'; sleep 2; tap Rana; sleep 45; shot booth
+[ "$(media jpg)" -eq $((before + 2)) ]; alive
+before=$(($(media jpg) - 1))
+
 tap LAINNYA; shot more; tap PERSEGI; sleep 3; shot square
 tap LAINNYA; tap RUNTUN; sleep 3; tap Rana; sleep 40
 [ "$(media jpg)" -eq $((before + 11)) ]; alive
@@ -114,7 +121,7 @@ tap LAINNYA; tap 'JEJAK CAHAYA'; sleep 3; adb shell input keyevent KEYCODE_VOLUM
 tap LAINNYA; tap 'SELANG WAKTU'; sleep 4
 tap Rana; sleep 8; shot timelapse; tap Rana; sleep 6
 [ "$(media mp4)" -ge 3 ]; alive
-tap 'MALAM HARI'; tap POTRET; tap FOTO
+tap TREN; tap 'MALAM HARI'; tap POTRET; tap FOTO
 
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb shell am start -W -n $pkg/.MainActivity; shot resumed; alive

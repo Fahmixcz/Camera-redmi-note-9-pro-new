@@ -24,10 +24,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fhhmicam.app.UiState
 import com.fhhmicam.app.camera.Antibanding
+import com.fhhmicam.app.camera.Aspect
+import com.fhhmicam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.GridMode
 import com.fhhmicam.app.camera.Lens
+import com.fhhmicam.app.camera.Processing
+import com.fhhmicam.app.camera.VideoSpec
+import com.fhhmicam.app.sensors.StabilizerLevel
 
 private val QUALITIES = listOf(98 to "Tinggi", 90 to "Standar", 80 to "Rendah")
 private val BITRATES = listOf(30, 60, 100)
+private val LIMITS = listOf(0, 15, 30, 60)
+private val LAPSES = listOf(500, 1000, 2000, 5000, 10_000, 30_000, 60_000)
 
 @Composable
 fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit) {
@@ -65,12 +73,51 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
                 )
             }
         }
+        Section("Karakter gambar") {
+            Toggle("Tampilan lensa otomatis", prefs.lensLook) { onPrefs(prefs.copy(lensLook = it)) }
+            Choice("Pemrosesan kamera", prefs.processing.label) {
+                onPrefs(prefs.copy(processing = Processing.entries.next(prefs.processing)))
+            }
+            Choice("Profil warna", prefs.profile.label) {
+                onPrefs(prefs.copy(profile = ColorProfile.entries.next(prefs.profile)))
+            }
+            Toggle("Live Photo", prefs.live) { onPrefs(prefs.copy(live = it)) }
+        }
+        Section("Komposisi & alat bantu") {
+            Choice("Rasio foto", prefs.aspect.label) { onPrefs(prefs.copy(aspect = Aspect.entries.next(prefs.aspect))) }
+            Choice("Garis bantu", prefs.grid.label) { onPrefs(prefs.copy(grid = GridMode.entries.next(prefs.grid))) }
+            Toggle("Garis level", prefs.level) { onPrefs(prefs.copy(level = it)) }
+            Toggle("Histogram", prefs.histogram) { onPrefs(prefs.copy(histogram = it)) }
+            Choice("Zebra", prefs.zebra.label) { onPrefs(prefs.copy(zebra = Zebra.entries.next(prefs.zebra))) }
+            Toggle("Puncak fokus", prefs.peaking) { onPrefs(prefs.copy(peaking = it)) }
+            Toggle("False color", prefs.falseColor) { onPrefs(prefs.copy(falseColor = it)) }
+            Toggle("Bingkai film 2.39", prefs.cinemaFrame) { onPrefs(prefs.copy(cinemaFrame = it)) }
+        }
         Section("Video") {
             Choice("Bitrate", "${prefs.bitrateMbps} Mbps") {
                 onPrefs(prefs.copy(bitrateMbps = BITRATES.next(prefs.bitrateMbps)))
             }
             Toggle("Codec H.265 (HEVC)", prefs.hevc) { onPrefs(prefs.copy(hevc = it)) }
+            Choice("Resolusi", prefs.videoSpec.label) {
+                onPrefs(prefs.copy(videoSpec = VideoSpec.entries.next(prefs.videoSpec)))
+            }
+            Choice("Batas durasi", if (prefs.videoLimitSeconds == 0) "Bebas" else "${prefs.videoLimitSeconds} dtk") {
+                onPrefs(prefs.copy(videoLimitSeconds = LIMITS.next(prefs.videoLimitSeconds)))
+            }
+            Choice("Jeda selang waktu", "${prefs.lapseMillis / 1000f} dtk") {
+                onPrefs(prefs.copy(lapseMillis = LAPSES.next(prefs.lapseMillis)))
+            }
+        }
+        Section("Stabilisasi (kamera belakang)") {
             Toggle("Stabilisasi video & Live", prefs.stabilize) { onPrefs(prefs.copy(stabilize = it)) }
+            Choice("Kekuatan", prefs.stabilizerLevel.label) {
+                onPrefs(prefs.copy(stabilizerLevel = StabilizerLevel.entries.next(prefs.stabilizerLevel)))
+            }
+            Toggle("Koreksi gelombang (rolling shutter)", prefs.rollingShutter) { onPrefs(prefs.copy(rollingShutter = it)) }
+            Label(
+                state.readoutMs?.let { "Sensor melaporkan waktu baca $it ms" } ?: "Sensor belum melaporkan waktu baca",
+                Palette.Dim, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), size = 11,
+            )
         }
         Section("Kontrol") {
             Choice("Fungsi tombol Volume", prefs.volumeKey.label) {
@@ -79,8 +126,8 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
             Choice("Anti banding", prefs.antibanding.label) {
                 onPrefs(prefs.copy(antibanding = Antibanding.entries.next(prefs.antibanding)))
             }
-            Toggle("Garis level", prefs.level) { onPrefs(prefs.copy(level = it)) }
-            Toggle("Histogram", prefs.histogram) { onPrefs(prefs.copy(histogram = it)) }
+            Toggle("Layar tetap menyala", prefs.keepScreenOn) { onPrefs(prefs.copy(keepScreenOn = it)) }
+            Toggle("Kecerahan layar maksimum", prefs.maxBrightness) { onPrefs(prefs.copy(maxBrightness = it)) }
         }
         Section("Tampilan") {
             Choice("Tema", if (prefs.ios) "Liquid Glass" else "Elegant Pro") { onPrefs(prefs.copy(ios = !prefs.ios)) }

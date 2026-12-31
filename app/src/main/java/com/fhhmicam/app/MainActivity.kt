@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,10 +29,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         granted = hasCamera()
         if (!granted) requestPermissions()
         setContent {
+            val prefs = viewModel.state.collectAsState().value.prefs
+            LaunchedEffect(prefs.keepScreenOn, prefs.maxBrightness) { screen(prefs.keepScreenOn, prefs.maxBrightness) }
             if (granted) {
                 CameraScreen(viewModel) {
                     GLSurfaceView(it).also { view ->
@@ -41,6 +44,15 @@ class MainActivity : ComponentActivity() {
             } else {
                 PermissionScreen(::requestPermissions)
             }
+        }
+    }
+
+    private fun screen(keepOn: Boolean, bright: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (keepOn) window.addFlags(flag) else window.clearFlags(flag)
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (bright) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+            else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         }
     }
 

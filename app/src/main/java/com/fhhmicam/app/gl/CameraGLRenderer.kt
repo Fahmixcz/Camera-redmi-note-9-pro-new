@@ -13,8 +13,10 @@ import android.opengl.Matrix
 import android.util.Size
 import android.view.Surface
 import com.fhhmicam.app.camera.ColorProfile
+import com.fhhmicam.app.camera.Look
 import com.fhhmicam.app.camera.Subject
 import com.fhhmicam.app.camera.findDocument
+import com.fhhmicam.app.sensors.CameraPath
 import com.fhhmicam.app.sensors.Stabilizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
@@ -31,6 +33,7 @@ data class Effect(val tiltShift: Boolean, val x: Float, val y: Float, val blur: 
 /** Camera frames are copied into an FBO once, then drawn to screen, histogram and encoder. */
 class CameraGLRenderer : GLSurfaceView.Renderer {
     @Volatile var profile = ColorProfile.NATURAL
+    @Volatile var look = Look.NONE
     @Volatile var peaking = false
     @Volatile var zebra = 0f
     @Volatile var falseColor = false
@@ -46,6 +49,8 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
 
     private var view: GLSurfaceView? = null
     private lateinit var copy: ShaderProgram
+    private lateinit var steady: ShaderProgram
+    private val mesh = ByteBuffer.allocateDirect((CameraPath.COLUMNS + 1) * 32).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private lateinit var grade: ShaderProgram
     private var surfaceTexture: SurfaceTexture? = null
     private var externalTexture = 0
@@ -61,7 +66,6 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     private var viewWidth = 1
     private var viewHeight = 1
     private val stMatrix = FloatArray(16)
-    private val copyMatrix = FloatArray(16)
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private var frameCount = 0
     private var latest: Target? = null
@@ -119,6 +123,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     override fun onSurfaceCreated(gl: javax.microedition.khronos.opengles.GL10?, config: EGLConfig?) {
         copy = ShaderProgram(Shaders.VERTEX, Shaders.EXTERNAL_COPY)
         grade = ShaderProgram(Shaders.VERTEX, Shaders.GRADE)
+        steady = ShaderProgram(Shaders.MESH_VERTEX, Shaders.EXTERNAL_COPY)
         blur = ShaderProgram(Shaders.VERTEX, Shaders.BLUR)
         compose = ShaderProgram(Shaders.VERTEX, Shaders.COMPOSE)
         frame = null
@@ -157,16 +162,19 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.framebuffer)
         GLES30.glViewport(0, 0, target.width, target.height)
-        copy.use()
+        val stabilizing = stabilizer
+        val program = if (stabilizing == null) copy else steady
+        program.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
-        val matrix = stabilizer?.let {
-            val warp = it.warp(source.timestamp, size.width.toFloat() / size.height)
-            Matrix.multiplyMM(copyMatrix, 0, stMatrix, 0, warp, 0)
-            copyMatrix
-        } ?: stMatrix
-        GLES30.glUniformMatrix4fv(copy.uniform("uTexMatrix"), 1, false, matrix, 0)
-        copy.drawQuad()
+        GLES30.glUniformMatrix4fv(program.uniform("uTexMatrix"), 1, false, stMatrix, 0)
+        if (stabilizing == null) {
+            copy.drawQuad()
+        } else {
+            mesh.position(0)
+            mesh.put(stabilizing.warp(source.timestamp, size.width.toFloat() / size.height))
+            steady.drawMesh(mesh)
+        }
 
         val shown = effect?.let { current ->
             placed = ease(placed, subject(current))
@@ -248,7 +256,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         val small = Target(SCAN_W, SCAN_H)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, small.framebuffer)
         GLES30.glViewport(0, 0, SCAN_W, SCAN_H)
-        drawGraded(source.texture, flipped(1f), source.width, source.height, overlays = false, look = ColorProfile.NATURAL)
+        drawGraded(source.texture, flipped(1f), source.width, source.height, overlays = false, color = ColorProfile.NATURAL, film = Look.NONE)
         val buffer = ByteBuffer.allocateDirect(SCAN_W * SCAN_H * 4).order(ByteOrder.nativeOrder())
         GLES30.glReadPixels(0, 0, SCAN_W, SCAN_H, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
         small.release()
@@ -275,18 +283,24 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     }
 
     private fun drawGraded(
-        texture: Int, matrix: FloatArray, width: Int, height: Int, overlays: Boolean, look: ColorProfile = profile,
+        texture: Int, matrix: FloatArray, width: Int, height: Int, overlays: Boolean, color: ColorProfile = profile,
+        film: Look = look,
     ) {
         grade.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
         GLES30.glUniformMatrix4fv(grade.uniform("uTexMatrix"), 1, false, matrix, 0)
-        GLES30.glUniform1i(grade.uniform("uProfile"), look.ordinal)
+        GLES30.glUniform1i(grade.uniform("uProfile"), color.ordinal)
         GLES30.glUniform1i(grade.uniform("uPeaking"), if (overlays && peaking) 1 else 0)
         GLES30.glUniform1f(grade.uniform("uZebra"), if (overlays) zebra else 0f)
         GLES30.glUniform1i(grade.uniform("uFalseColor"), if (overlays && falseColor) 1 else 0)
         GLES30.glUniform1f(grade.uniform("uTime"), (System.nanoTime() % 100_000_000_000L) / 1e9f)
         GLES30.glUniform2f(grade.uniform("uTexel"), 1.5f / width, 1.5f / height)
+        GLES30.glUniform4f(grade.uniform("uTone"), film.warmth, film.saturation, film.contrast, film.lift)
+        GLES30.glUniform3f(grade.uniform("uOptics"), film.grain, film.vignette, film.shoulder)
+        // About 1080 grain cells across the short side, so grain looks the same in the viewfinder and a 16 MP still.
+        val cell = minOf(width, height) / 1080f
+        GLES30.glUniform2f(grade.uniform("uGrain"), width / maxOf(1f, cell), height / maxOf(1f, cell))
         grade.drawQuad()
     }
 
@@ -357,7 +371,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     }
 
     /** Applies the live effect and colour profile to an upright still; null if the GL surface is gone. */
-    fun gradeStill(bitmap: Bitmap): Bitmap? {
+    fun gradeStill(bitmap: Bitmap, film: Look): Bitmap? {
         var output: Bitmap? = null
         onGlThread {
             val input = newTexture(GLES30.GL_TEXTURE_2D)
@@ -366,7 +380,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
                 // An uploaded bitmap keeps its top row at v = 0, so no flip here.
                 Target(bitmap.width, bitmap.height).also { render(current, input, it, placed.x, placed.y) }
             }
-            output = read(effected?.texture ?: input, identity, bitmap.width, bitmap.height, profile)
+            output = read(effected?.texture ?: input, identity, bitmap.width, bitmap.height, profile, film)
             effected?.release()
             GLES30.glDeleteTextures(1, intArrayOf(input), 0)
         }
@@ -380,7 +394,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
 
     private fun updateThumbnails(source: Target) {
         val matrix = flipped(source.width.toFloat() / source.height)
-        thumbnails.value = ColorProfile.entries.mapNotNull { read(source.texture, matrix, THUMB, THUMB, it) }
+        thumbnails.value = ColorProfile.entries.mapNotNull { read(source.texture, matrix, THUMB, THUMB, it, Look.NONE) }
     }
 
     /** glReadPixels starts at the bottom row, so an FBO frame is flipped to come out upright. */
@@ -391,11 +405,11 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         Matrix.translateM(it, 0, -0.5f, -0.5f, 0f)
     }
 
-    private fun read(texture: Int, matrix: FloatArray, width: Int, height: Int, look: ColorProfile): Bitmap? {
+    private fun read(texture: Int, matrix: FloatArray, width: Int, height: Int, color: ColorProfile, film: Look = look): Bitmap? {
         val target = Target(width, height)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.framebuffer)
         GLES30.glViewport(0, 0, width, height)
-        drawGraded(texture, matrix, width, height, overlays = false, look = look)
+        drawGraded(texture, matrix, width, height, overlays = false, color = color, film = film)
         val buffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
         GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
         val ok = GLES30.glGetError() == GLES30.GL_NO_ERROR

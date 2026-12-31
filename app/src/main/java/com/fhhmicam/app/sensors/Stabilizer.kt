@@ -6,10 +6,25 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
+
+/** A stronger level follows the hand more slowly and needs a wider crop to hide the correction. */
+enum class StabilizerLevel(val label: String, val crop: Float, val smoothing: Float) {
+    LOW("Rendah", 0.92f, 0.25f),
+    NORMAL("Normal", 0.86f, 0.5f),
+    STRONG("Kuat", 0.80f, 1f);
+
+    private val margin get() = (1 - crop) / 2
+    val maxU get() = margin - 0.025f
+    val maxV get() = margin - 0.015f
+    val maxRoll get() = minOf(0.03f, margin * 0.43f)
+}
 
 /** Gyro angles over time, and the warp that turns the shaky path into a smooth one. */
 class CameraPath {
@@ -35,42 +50,56 @@ class CameraPath {
     }
 
     /**
-     * Column-major texture matrix for an upright portrait frame. [focal] is the focal length in frame heights,
-     * [aspect] is height over width.
+     * A triangle strip of [COLUMNS] slices as x, y, u, v. The sensor is read out line by line, which runs across
+     * an upright portrait frame, so each column is corrected for the moment it was actually exposed.
+     *
+     * [startNs] is mid-exposure of the first line and [readoutNs] the time to the last one. [focal] is the focal
+     * length in frame heights, [aspect] is height over width. [leftFirst] is set for sensors mounted at 270 degrees.
      */
     @Synchronized
-    fun warp(timeNs: Long, focal: Float, aspect: Float): FloatArray {
-        val actual = at(timeNs)
-        val dt = (timeNs - frame) / 1e9f
-        frame = timeNs
-        val follow = if (dt in 0f..0.5f) 1 - exp(-dt / SMOOTHING_S) else 1f
-        for (i in 0..2) smooth[i] += (actual[i] - smooth[i]) * follow
+    fun warp(
+        startNs: Long, readoutNs: Long, focal: Float, aspect: Float, level: StabilizerLevel, leftFirst: Boolean,
+    ): FloatArray {
+        val middleNs = startNs + readoutNs / 2
+        val middle = at(middleNs)
+        val dt = (middleNs - frame) / 1e9f
+        frame = middleNs
 
         // Pitch is about the device x axis, yaw about y, roll about z. Signs are for the back camera.
-        val u = bounded(1, actual, focal * aspect, MAX_U)
-        val v = -bounded(0, actual, focal, MAX_V)
-        val roll = bounded(2, actual, 1f, MAX_ROLL)
-
-        val c = cos(roll) * CROP
-        val s = sin(roll) * CROP
-        return FloatArray(16).also {
-            it[0] = c
-            it[1] = -s / aspect
-            it[4] = s * aspect
-            it[5] = c
-            it[10] = 1f
-            it[15] = 1f
-            it[12] = 0.5f + u - (it[0] + it[4]) / 2
-            it[13] = 0.5f + v - (it[1] + it[5]) / 2
+        val scale = floatArrayOf(-focal, focal * aspect, 1f)
+        val limit = floatArrayOf(level.maxV, level.maxU, level.maxRoll)
+        val correction = FloatArray(3) { i ->
+            val used = abs((middle[i] - smooth[i]) * scale[i]) / limit[i]
+            // Following faster near the edge of the crop avoids hitting it with a jolt.
+            val rate = (1 + 4 * used.coerceAtMost(1f) * used.coerceAtMost(1f)) / level.smoothing
+            val follow = if (dt in 0f..0.5f) 1 - exp(-dt * rate) else 1f
+            smooth[i] += (middle[i] - smooth[i]) * follow
+            val wanted = (middle[i] - smooth[i]) * scale[i]
+            val allowed = wanted.coerceIn(-limit[i], limit[i])
+            // A pan beyond the margin drags the smooth path along with it.
+            if (allowed != wanted) smooth[i] = middle[i] - allowed / scale[i]
+            allowed
         }
-    }
 
-    /** Limits the correction to the cropped margin; past it the smooth path is dragged along, so pans still move. */
-    private fun bounded(axis: Int, actual: FloatArray, scale: Float, limit: Float): Float {
-        val wanted = (actual[axis] - smooth[axis]) * scale
-        val allowed = wanted.coerceIn(-limit, limit)
-        if (allowed != wanted) smooth[axis] = actual[axis] - allowed / scale
-        return allowed
+        val strip = FloatArray((COLUMNS + 1) * 8)
+        for (column in 0..COLUMNS) {
+            val u = column.toFloat() / COLUMNS
+            val angle = at(startNs + (readoutNs * if (leftFirst) u else 1 - u).toLong())
+            fun total(i: Int) = (correction[i] + (angle[i] - middle[i]) * scale[i]).coerceIn(-limit[i], limit[i])
+            val dv = total(0)
+            val du = total(1)
+            val roll = total(2)
+            val c = cos(roll) * level.crop
+            val s = sin(roll) * level.crop
+            for (row in 0..1) {
+                val o = column * 8 + row * 4
+                strip[o] = u * 2 - 1
+                strip[o + 1] = row * 2f - 1
+                strip[o + 2] = 0.5f + du + c * (u - 0.5f) + s * aspect * (row - 0.5f)
+                strip[o + 3] = 0.5f + dv - s / aspect * (u - 0.5f) + c * (row - 0.5f)
+            }
+        }
+        return strip
     }
 
     private fun at(timeNs: Long): FloatArray {
@@ -86,12 +115,8 @@ class CameraPath {
     }
 
     companion object {
-        private const val SIZE = 256
-        private const val SMOOTHING_S = 0.5f
-        const val CROP = 0.86f
-        const val MAX_U = 0.045f
-        const val MAX_V = 0.055f
-        const val MAX_ROLL = 0.03f
+        private const val SIZE = 1024
+        const val COLUMNS = 16
     }
 }
 
@@ -99,19 +124,36 @@ class CameraPath {
 class Stabilizer(private val sensors: SensorManager) : SensorEventListener {
     private val path = CameraPath()
     private var running = false
+    // Its own thread: samples queued behind UI work would arrive too late for the frame they belong to.
+    private val thread = HandlerThread("gyro").apply { start() }
+    private val handler = Handler(thread.looper)
 
     @Volatile private var focal = 0.75f
     @Volatile private var realtime = true
+    @Volatile private var leftFirst = false
+    @Volatile private var level = StabilizerLevel.NORMAL
+    @Volatile private var rollingShutter = true
+    @Volatile private var exposureNs = 16_000_000L
+    @Volatile private var readoutNs = 0L
 
-    fun start(camera: CameraCharacteristics, zoom: Float) {
+    fun start(camera: CameraCharacteristics, zoom: Float, level: StabilizerLevel, rollingShutter: Boolean) {
         val length = camera.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
         val width = camera.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width
         focal = (if (length != null && width != null) length / width else 0.75f) * zoom
         realtime = camera.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
             CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+        leftFirst = camera.get(CameraCharacteristics.SENSOR_ORIENTATION) == 270
+        this.level = level
+        this.rollingShutter = rollingShutter
         if (running) return
         running = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-            ?.let { sensors.registerListener(this, it, SAMPLE_US) } == true
+            ?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST, handler) } == true
+    }
+
+    /** Per-frame values from the capture results. */
+    fun timing(exposureNs: Long, readoutNs: Long) {
+        this.exposureNs = exposureNs
+        this.readoutNs = readoutNs
     }
 
     fun stop() {
@@ -119,21 +161,19 @@ class Stabilizer(private val sensors: SensorManager) : SensorEventListener {
         running = false
     }
 
+    fun release() {
+        stop()
+        thread.quitSafely()
+    }
+
     fun warp(frameNs: Long, aspect: Float): FloatArray {
         val offset = if (realtime) 0L else SystemClock.elapsedRealtimeNanos() - System.nanoTime()
-        return path.warp(frameNs + offset + MID_FRAME_NS, focal, aspect)
+        val start = frameNs + offset + exposureNs / 2
+        return path.warp(start, if (rollingShutter) readoutNs else 0, focal, aspect, level, leftFirst)
     }
 
     override fun onSensorChanged(event: SensorEvent) =
         path.add(event.timestamp, event.values[0], event.values[1], event.values[2])
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-
-    private companion object {
-        /** 200 Hz, the fastest rate that needs no extra permission. */
-        const val SAMPLE_US = 5000
-
-        /** The sensor timestamp marks the start of exposure; the middle row is read out about this much later. */
-        const val MID_FRAME_NS = 15_000_000L
-    }
 }

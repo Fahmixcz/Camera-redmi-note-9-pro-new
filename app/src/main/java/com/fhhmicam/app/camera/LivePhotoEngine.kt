@@ -16,7 +16,7 @@ class LivePhotoEngine(width: Int, height: Int, withAudio: Boolean) {
     private var videoFormat: MediaFormat? = null
     private var audioFormat: MediaFormat? = null
     private var keyFrameUs = 0L
-    private val encoder = AvEncoder(width, height, 30, 8_000_000, hevc = false, withAudio, 0.5f, ::keep, ::add)
+    private val encoder = AvEncoder(width, height, 30, 16_000_000, hevc = false, withAudio, 0.5f, ::keep, ::add)
     val surface get() = encoder.surface
 
     init {

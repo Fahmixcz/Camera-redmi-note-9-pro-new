@@ -14,8 +14,11 @@ import com.fhhmicam.app.camera.Aspect
 import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.GridMode
+import com.fhhmicam.app.camera.Look
+import com.fhhmicam.app.camera.Processing
 import com.fhhmicam.app.camera.OutputFormat
 import com.fhhmicam.app.camera.VideoSpec
+import com.fhhmicam.app.sensors.StabilizerLevel
 import kotlinx.coroutines.flow.first
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -59,6 +62,13 @@ data class Prefs(
     val bitrateMbps: Int = 30,
     val hevc: Boolean = false,
     val stabilize: Boolean = true,
+    val stabilizerLevel: StabilizerLevel = StabilizerLevel.NORMAL,
+    val rollingShutter: Boolean = true,
+    val lensLook: Boolean = true,
+    val processing: Processing = Processing.NATURAL,
+    val trend: Look = Look.DIGICAM,
+    val keepScreenOn: Boolean = true,
+    val maxBrightness: Boolean = false,
     val videoLimitSeconds: Int = 0,
     val live: Boolean = true,
     val tools: Set<Tool> = setOf(Tool.FLASH, Tool.LIVE),
@@ -95,6 +105,13 @@ private val VIDEO_SPEC = stringPreferencesKey("video_spec")
 private val BITRATE = intPreferencesKey("bitrate")
 private val HEVC = booleanPreferencesKey("hevc")
 private val STABILIZE = booleanPreferencesKey("gyro_stabilize")
+private val STAB_LEVEL = stringPreferencesKey("stabilizer_level")
+private val ROLLING = booleanPreferencesKey("rolling_shutter")
+private val LENS_LOOK = booleanPreferencesKey("lens_look")
+private val PROCESSING = stringPreferencesKey("processing")
+private val TREND = stringPreferencesKey("trend")
+private val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+private val BRIGHT = booleanPreferencesKey("max_brightness")
 private val LIVE = booleanPreferencesKey("live_photo")
 private val TOOLS = stringSetPreferencesKey("pinned_tools")
 private val VIDEO_LIMIT = intPreferencesKey("video_limit")
@@ -139,6 +156,13 @@ class SettingsStore(private val context: Context) {
             bitrateMbps = p[BITRATE] ?: d.bitrateMbps,
             hevc = p[HEVC] ?: d.hevc,
             stabilize = p[STABILIZE] ?: d.stabilize,
+            stabilizerLevel = p.enum(STAB_LEVEL, d.stabilizerLevel),
+            rollingShutter = p[ROLLING] ?: d.rollingShutter,
+            lensLook = p[LENS_LOOK] ?: d.lensLook,
+            processing = p.enum(PROCESSING, d.processing),
+            trend = p.enum(TREND, d.trend),
+            keepScreenOn = p[SCREEN_ON] ?: d.keepScreenOn,
+            maxBrightness = p[BRIGHT] ?: d.maxBrightness,
             videoLimitSeconds = p[VIDEO_LIMIT] ?: d.videoLimitSeconds,
             live = p[LIVE] ?: d.live,
             tools = p[TOOLS]?.let { names -> Tool.entries.filter { it.name in names }.toSet() } ?: d.tools,
@@ -178,6 +202,13 @@ class SettingsStore(private val context: Context) {
             it[BITRATE] = prefs.bitrateMbps
             it[HEVC] = prefs.hevc
             it[STABILIZE] = prefs.stabilize
+            it[STAB_LEVEL] = prefs.stabilizerLevel.name
+            it[ROLLING] = prefs.rollingShutter
+            it[LENS_LOOK] = prefs.lensLook
+            it[PROCESSING] = prefs.processing.name
+            it[TREND] = prefs.trend.name
+            it[SCREEN_ON] = prefs.keepScreenOn
+            it[BRIGHT] = prefs.maxBrightness
             it[VIDEO_LIMIT] = prefs.videoLimitSeconds
             it[LIVE] = prefs.live
             it[TOOLS] = prefs.tools.map(Tool::name).toSet()

@@ -35,6 +35,7 @@ class Camera2Controller(
     private val manager: CameraManager,
     private val onError: (String) -> Unit,
     private val onSubject: (Subject?) -> Unit,
+    private val onTiming: (exposureNs: Long, readoutNs: Long) -> Unit,
 ) {
     private val thread = HandlerThread("camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -196,6 +197,10 @@ class Camera2Controller(
             if (params.manual.kelvin == null) {
                 result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.let { lastTransform = it }
             }
+            onTiming(
+                result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 16_000_000L,
+                result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L,
+            )
             if (params.detectFaces) onSubject(largestFace(result))
             val waiting = onPrecaptureDone ?: return
             val metering = result.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_PRECAPTURE
@@ -240,6 +245,7 @@ class Camera2Controller(
         if (video && params.stabilize) {
             builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
         }
+        process(builder, lens, still)
         if (lens.hasFlash && params.flash == FlashMode.TORCH) {
             builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)
         }
@@ -317,6 +323,36 @@ class Camera2Controller(
         builder.set(CaptureRequest.SCALER_CROP_REGION, cropRegion(lens))
         if (Build.VERSION.SDK_INT >= 30 && params.zoom < 1f && lens.minZoom < 1f) {
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, params.zoom.coerceAtLeast(lens.minZoom))
+        }
+    }
+
+    /** Heavy noise reduction smears texture into the "AI" look, so NATURAL asks for as little as the HAL offers. */
+    private fun process(builder: CaptureRequest.Builder, lens: Lens, still: Boolean) {
+        fun prefer(key: CaptureRequest.Key<Int>, offered: CameraCharacteristics.Key<IntArray>, vararg modes: Int) {
+            val available = lens.characteristics.get(offered) ?: return
+            modes.firstOrNull { it in available }?.let { builder.set(key, it) }
+        }
+        val fast = CameraMetadata.NOISE_REDUCTION_MODE_FAST
+        val best = CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
+        val noise = when {
+            still && params.processing == Processing.NATURAL ->
+                intArrayOf(CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL, fast)
+            still && params.processing == Processing.CLEAN -> intArrayOf(best, fast)
+            else -> intArrayOf(fast)
+        }
+        prefer(CaptureRequest.NOISE_REDUCTION_MODE, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, *noise)
+        // EDGE, SHADING, HOT_PIXEL, aberration and distortion modes share the values FAST = 1, HIGH_QUALITY = 2.
+        val edge = if (still && params.processing == Processing.SHARP) best else fast
+        prefer(CaptureRequest.EDGE_MODE, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edge)
+        val optics = if (still) best else fast
+        prefer(
+            CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
+            CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES, optics,
+        )
+        prefer(CaptureRequest.SHADING_MODE, CameraCharacteristics.SHADING_AVAILABLE_MODES, optics)
+        prefer(CaptureRequest.HOT_PIXEL_MODE, CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES, optics)
+        if (Build.VERSION.SDK_INT >= 28) {
+            prefer(CaptureRequest.DISTORTION_CORRECTION_MODE, CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES, optics)
         }
     }
 

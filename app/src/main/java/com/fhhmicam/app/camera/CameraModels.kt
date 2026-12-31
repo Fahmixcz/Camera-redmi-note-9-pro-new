@@ -13,6 +13,7 @@ enum class CaptureMode(val label: String, val video: Boolean = false, val frames
     PHOTO("FOTO"),
     PORTRAIT("POTRET"),
     NIGHT("MALAM HARI", frames = 6),
+    TREND("TREN"),
     SLOMO("GERAK LAMBAT", video = true),
     TIMELAPSE("SELANG WAKTU", video = true),
     SQUARE("PERSEGI"),
@@ -20,7 +21,7 @@ enum class CaptureMode(val label: String, val video: Boolean = false, val frames
     TRAILS("JEJAK CAHAYA", frames = 12),
     MACRO("MAKRO");
 
-    val primary get() = this <= NIGHT
+    val primary get() = this <= TREND
 }
 
 enum class OutputFormat(val label: String) { JPG("JPG"), RAW("RAW"), RAW_JPG("RAW+J") }
@@ -58,6 +59,36 @@ enum class ColorProfile(val label: String) {
     WARM("Hangat"),
     COOL("Dingin"),
 }
+
+/** Tone and optics applied on top of the colour profile; entries from [DIGICAM] on are offered in TREN mode. */
+enum class Look(
+    val label: String,
+    val warmth: Float = 0f,
+    val saturation: Float = 1f,
+    val contrast: Float = 0f,
+    val lift: Float = 0f,
+    val grain: Float = 0f,
+    val vignette: Float = 0f,
+    val shoulder: Float = 0f,
+    val dated: Boolean = false,
+) {
+    NONE("Asli"),
+    LENS("Lensa halus", 0.008f, 1.03f, 0.12f, 0f, 0.012f, 0.14f, 0.6f),
+    DIGICAM("Digicam 2000", -0.02f, 1.15f, 0.3f, 0f, 0.035f, 0.1f, 0f, dated = true),
+    FILM("Film 400", 0.04f, 0.92f, 0.15f, 0.045f, 0.07f, 0.2f, 0.8f),
+    DISPOSABLE("Sekali Pakai", 0.06f, 1.05f, 0.25f, 0.03f, 0.09f, 0.42f, 0.4f, dated = true),
+    GOLDEN("Golden Hour", 0.09f, 1.12f, 0.15f, 0.01f, 0.015f, 0.15f, 0.6f),
+    BLUE("Blue Hour", -0.07f, 0.95f, 0.25f, 0.015f, 0.03f, 0.22f, 0.6f),
+    NOIR("Noir 35mm", 0f, 0f, 0.35f, 0.02f, 0.07f, 0.3f, 0.5f),
+    BOOTH("Photobooth 4x", 0f, 0f, 0.2f, 0.04f, 0.05f, 0.15f, 0.6f);
+
+    companion object {
+        val trends get() = entries.filter { it >= DIGICAM }
+    }
+}
+
+/** How much the camera's own image processor may smooth and sharpen. */
+enum class Processing(val label: String) { NATURAL("Natural"), CLEAN("Bersih"), SHARP("Tajam") }
 
 enum class LensKind(val label: String) { ULTRAWIDE("0.6x"), MAIN("1x"), MACRO("Macro"), FRONT("Front") }
 
@@ -126,6 +157,7 @@ data class CaptureParams(
     val jpegQuality: Int = 98,
     val stabilize: Boolean = false,
     val detectFaces: Boolean = false,
+    val processing: Processing = Processing.NATURAL,
 )
 
 /** A face in upright viewfinder coordinates, 0..1 from the top left. */

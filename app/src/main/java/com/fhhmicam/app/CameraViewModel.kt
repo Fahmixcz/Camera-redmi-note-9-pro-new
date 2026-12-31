@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Typeface
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
@@ -37,6 +38,7 @@ import com.fhhmicam.app.camera.DocumentFilter
 import com.fhhmicam.app.camera.FlashMode
 import com.fhhmicam.app.camera.Lens
 import com.fhhmicam.app.camera.LensKind
+import com.fhhmicam.app.camera.Look
 import com.fhhmicam.app.camera.LIVE_HALF_US
 import com.fhhmicam.app.camera.LivePhotoEngine
 import com.fhhmicam.app.camera.ManualControls
@@ -99,6 +101,7 @@ data class UiState(
     val lastMedia: Uri? = null,
     val message: String? = null,
     val shots: Int = 0,
+    val readoutMs: Int? = null,
 ) {
     val lens get() = lenses.firstOrNull { it.kind == lensKind }
     val recording get() = recordingSeconds != null
@@ -123,6 +126,13 @@ data class UiState(
             val blur = if (bokeh) 6f / sqrt(prefs.aperture) else 2.5f
             return Effect(!bokeh, x, y, blur, smooth = mode == CaptureMode.PORTRAIT && prefs.beauty)
         }
+    val look
+        get() = when (mode) {
+            CaptureMode.TREND -> prefs.trend
+            CaptureMode.DOCUMENT, CaptureMode.PRO -> Look.NONE
+            else -> if (prefs.lensLook) Look.LENS else Look.NONE
+        }
+
     /** The gyro stabiliser covers the back camera; the front one keeps the driver's video EIS. */
     val softStabilized
         get() = prefs.stabilize && lens?.isFront == false && (mode.video || mode == CaptureMode.PHOTO && prefs.live)
@@ -140,11 +150,13 @@ data class UiState(
                 effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint, exposureLocked,
                 prefs.antibanding, prefs.jpegQuality, prefs.stabilize && !softStabilized,
                 detectFaces = mode == CaptureMode.PORTRAIT || mode == CaptureMode.CINEMA,
+                processing = prefs.processing,
             )
         }
 }
 
 private const val PLAYBACK_FPS = 30
+private const val BOOTH_SHOTS = 4
 
 private data class LiveConfig(val preview: Size, val lensId: String, val unmirror: Boolean)
 
@@ -161,7 +173,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val stabilizer = Stabilizer(application.getSystemService(SensorManager::class.java))
     val tilt = orientation.tilt.asStateFlow()
     private val manager = application.getSystemService(CameraManager::class.java)
-    private val controller = Camera2Controller(manager, ::report) { renderer.face = it }
+    private val controller = Camera2Controller(manager, ::report, { renderer.face = it }) { exposure, readout ->
+        stabilizer.timing(exposure, readout)
+        val millis = (readout / 1_000_000).toInt().takeIf { it > 0 }
+        if (millis != state.value.readoutMs) state.update { it.copy(readoutMs = millis) }
+    }
     private val saver = DngSaver(application)
     private val sound = MediaActionSound()
 
@@ -213,6 +229,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         controller.release()
+        stabilizer.release()
         sound.release()
     }
 
@@ -354,6 +371,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun sync() {
         val s = state.value
         renderer.profile = s.prefs.profile
+        renderer.look = s.look
         renderer.zebra = s.prefs.zebra.threshold
         renderer.falseColor = s.prefs.falseColor
         renderer.effect = s.effect
@@ -363,7 +381,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         renderer.peaking = s.prefs.peaking || s.manualFocusActive || s.mode == CaptureMode.MACRO
         val lens = s.lens
         renderer.stabilizer = if (s.softStabilized && lens != null) {
-            stabilizer.apply { start(lens.characteristics, s.zoom) }
+            stabilizer.apply { start(lens.characteristics, s.zoom, s.prefs.stabilizerLevel, s.prefs.rollingShutter) }
         } else {
             stabilizer.stop()
             null
@@ -458,7 +476,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     delay(1000)
                 }
                 state.update { it.copy(countdown = 0) }
-                takePhoto(if (burst) CaptureMode.BURST else state.value.mode)
+                val now = state.value
+                if (now.mode == CaptureMode.TREND && now.prefs.trend == Look.BOOTH) photoBooth()
+                else takePhoto(if (burst) CaptureMode.BURST else now.mode)
             }
         }
     }
@@ -466,8 +486,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun takePhoto(kind: CaptureMode) {
         val s = state.value
         val lens = s.lens ?: return
-        val sign = if (lens.isFront) -1 else 1
-        val rotation = (lens.sensorOrientation + sign * orientation.rotation + 360) % 360
+        val rotation = stillRotation(lens)
         state.update { it.copy(busy = true) }
         viewModelScope.launch {
             val stacking = kind == CaptureMode.NIGHT || kind == CaptureMode.TRAILS
@@ -521,6 +540,67 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Four frames, three seconds apart, printed as one vertical strip. */
+    private fun photoBooth() {
+        val s = state.value
+        val lens = s.lens ?: return
+        val rotation = stillRotation(lens)
+        state.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            val frames = mutableListOf<Bitmap>()
+            var exif: ByteArray? = null
+            for (shot in 1..BOOTH_SHOTS) {
+                for (second in (if (shot == 1) 0 else 3) downTo 1) {
+                    state.update { it.copy(countdown = second) }
+                    delay(1000)
+                }
+                state.update { it.copy(countdown = 0, shots = it.shots + 1) }
+                click()
+                val jpeg = capture(OutputFormat.JPG, rotation)?.jpeg ?: break
+                exif = jpeg
+                frames += withContext(Dispatchers.IO) {
+                    val small = BitmapFactory.Options().apply { inSampleSize = 4 }
+                    finish(BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, small), s, exifRotation(jpeg), stamped = false)
+                }
+            }
+            if (frames.size == BOOTH_SHOTS) {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { saveJpeg(captureName(), encode(strip(frames), s.prefs.jpegQuality), exif!!) }
+                }
+                result.exceptionOrNull()?.let { report("Gagal menyimpan: ${it.message}") }
+                state.update { it.copy(lastMedia = result.getOrNull() ?: it.lastMedia) }
+            } else {
+                report("Photobooth batal, pengambilan gagal")
+            }
+            state.update { it.copy(busy = false) }
+        }
+    }
+
+    private fun strip(frames: List<Bitmap>): Bitmap {
+        val width = frames.first().width
+        val border = width / 20
+        val height = frames.sumOf { it.height + border } + border * 4
+        val output = Bitmap.createBitmap(width + border * 2, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(Color.WHITE)
+        var top = border
+        frames.forEach {
+            canvas.drawBitmap(it, border.toFloat(), top.toFloat(), null)
+            top += it.height + border
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.DKGRAY
+            textSize = border * 1.2f
+            textAlign = Paint.Align.CENTER
+        }
+        val date = SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date())
+        canvas.drawText("fhhmi cam  ·  $date", output.width / 2f, top + border * 2f, paint)
+        return output
+    }
+
+    private fun stillRotation(lens: Lens) =
+        (lens.sensorOrientation + (if (lens.isFront) -1 else 1) * orientation.rotation + 360) % 360
+
     private suspend fun capture(format: OutputFormat, rotation: Int): StillCapture? =
         suspendCoroutine { continuation -> controller.capture(format, rotation) { continuation.resume(it) } }
 
@@ -544,7 +624,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         capture.raw.use { raw ->
             if (raw != null) latest = saver.saveDng(name, lens.characteristics, capture.result, raw, rotation)
         }
-        capture.jpeg?.let { latest = saveJpeg(if (motion) "${name}MP" else name, process(it, s) ?: it, it) }
+        capture.jpeg?.let {
+            // Re-rendering every frame of a burst would stall the series.
+            val edited = if (series) process(it, s.copy(prefs = s.prefs.copy(lensLook = false))) else process(it, s)
+            latest = saveJpeg(if (motion) "${name}MP" else name, edited ?: it, it)
+        }
         if (!series && s.prefs.format != OutputFormat.JPG && capture.raw == null) {
             report("RAW tidak tersedia, hanya JPG")
         }
@@ -560,14 +644,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     /** Returns the edited JPEG, or null when the HAL's original should be kept as is. */
     private fun process(jpeg: ByteArray, s: UiState): ByteArray? {
         val prefs = s.prefs
-        val untouched = prefs.profile == ColorProfile.NATURAL && s.viewfinderAspect == Aspect.R4_3 &&
+        val plain = prefs.profile == ColorProfile.NATURAL && s.viewfinderAspect == Aspect.R4_3 &&
             !s.mirrored && watermark(prefs).isEmpty() && s.effect == null && s.mode != CaptureMode.DOCUMENT
-        if (untouched) return null
+        if (plain && s.look == Look.NONE) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         // Three 32-bit copies of a 64 MP frame do not fit in the app heap.
         if (bounds.outWidth.toLong() * bounds.outHeight > 40_000_000) {
-            report("64MP disimpan apa adanya, tanpa efek atau potong")
+            if (!plain) report("64MP disimpan apa adanya, tanpa efek atau potong")
             return null
         }
         val source = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
@@ -577,7 +661,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     /** Degrees still needed to stand the pixels upright; some HALs rotate the pixels and report 0. */
     private fun exifRotation(jpeg: ByteArray) = ExifInterface(ByteArrayInputStream(jpeg)).rotationDegrees
 
-    private fun finish(source: Bitmap, s: UiState, rotation: Int): Bitmap {
+    private fun finish(source: Bitmap, s: UiState, rotation: Int, stamped: Boolean = true): Bitmap {
         val portrait = s.viewfinderAspect.portrait
         val ratio = if (source.width >= source.height) 1 / portrait else portrait
         val width = minOf(source.width, (source.height * ratio).roundToInt())
@@ -590,9 +674,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             source, (source.width - width) / 2, (source.height - height) / 2, width, height, upright, true,
         )
         if (s.mode == CaptureMode.DOCUMENT) picture = scanDocument(picture, s.prefs.documentFilter)
-        if (s.prefs.profile != ColorProfile.NATURAL || s.effect != null) {
-            picture = renderer.gradeStill(picture) ?: picture.also { report("Efek tidak bisa diterapkan") }
+        if (s.prefs.profile != ColorProfile.NATURAL || s.effect != null || s.look != Look.NONE) {
+            picture = renderer.gradeStill(picture, s.look) ?: picture.also { report("Efek tidak bisa diterapkan") }
         }
+        if (!stamped) return picture
+        if (s.look.dated) picture = dateStamp(picture)
         return stamp(picture, watermark(s.prefs))
     }
 
@@ -651,6 +737,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             setShadowLayer(textSize * 0.15f, 0f, 0f, Color.BLACK)
         }
         Canvas(output).drawText(text, paint.textSize, output.height - paint.textSize, paint)
+        return output
+    }
+
+    /** The orange corner date of 2000s compact cameras. */
+    private fun dateStamp(source: Bitmap): Bitmap {
+        val output = if (source.isMutable) source else source.copy(Bitmap.Config.ARGB_8888, true)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 140, 30)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = minOf(output.width, output.height) * 0.04f
+            textAlign = Paint.Align.RIGHT
+            setShadowLayer(textSize * 0.2f, 0f, 0f, Color.rgb(160, 40, 0))
+        }
+        val date = SimpleDateFormat("''yy MM dd", Locale.US).format(Date())
+        Canvas(output).drawText(date, output.width - paint.textSize, output.height - paint.textSize * 2.4f, paint)
         return output
     }
 

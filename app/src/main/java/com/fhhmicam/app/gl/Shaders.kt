@@ -11,6 +11,17 @@ void main() {
 }
 """
 
+    const val MESH_VERTEX = """#version 300 es
+in vec2 aPosition;
+in vec2 aUv;
+uniform mat4 uTexMatrix;
+out vec2 vUv;
+void main() {
+    gl_Position = vec4(aPosition, 0.0, 1.0);
+    vUv = (uTexMatrix * vec4(aUv, 0.0, 1.0)).xy;
+}
+"""
+
     const val EXTERNAL_COPY = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision mediump float;
@@ -89,6 +100,11 @@ uniform float uZebra;
 uniform bool uFalseColor;
 uniform float uTime;
 uniform vec2 uTexel;
+// Warmth, saturation, S-curve contrast, lifted blacks.
+uniform vec4 uTone;
+// Grain, vignette, highlight shoulder.
+uniform vec3 uOptics;
+uniform vec2 uGrain;
 in vec2 vUv;
 out vec4 color;
 
@@ -116,6 +132,19 @@ vec3 grade(vec3 c) {
     return c;
 }
 
+vec3 look(vec3 c) {
+    c = mix(vec3(luma(c)), c, uTone.y);
+    c = mix(c, c * c * (3.0 - 2.0 * c), uTone.z);
+    c *= vec3(1.0 + uTone.x, 1.0, 1.0 - uTone.x);
+    c = uTone.w + c * (1.0 - uTone.w);
+    vec3 over = max(c - 0.7, 0.0);
+    c -= uOptics.z * over * over;
+    c *= 1.0 - uOptics.y * smoothstep(0.45, 1.0, length(vUv - 0.5) * 1.414);
+    // Fine luminance grain hides banding and keeps flat areas from looking plastic.
+    float noise = fract(sin(dot(floor(vUv * uGrain), vec2(12.9898, 78.233)) + fract(uTime) * 43.0) * 43758.5453) - 0.5;
+    return c + noise * uOptics.x * (1.0 - abs(luma(c) - 0.5));
+}
+
 vec3 exposureMap(float l) {
     if (l < 0.03) return vec3(0.35, 0.0, 0.5);
     if (l < 0.10) return vec3(0.0, 0.25, 0.9);
@@ -130,7 +159,7 @@ float at(float x, float y) { return luma(texture(uTexture, vUv + vec2(x, y) * uT
 
 void main() {
     vec3 source = texture(uTexture, vUv).rgb;
-    vec3 result = clamp(grade(source), 0.0, 1.0);
+    vec3 result = clamp(look(clamp(grade(source), 0.0, 1.0)), 0.0, 1.0);
     if (uPeaking) {
         float gx = at(1.0, -1.0) + 2.0 * at(1.0, 0.0) + at(1.0, 1.0)
                  - at(-1.0, -1.0) - 2.0 * at(-1.0, 0.0) - at(-1.0, 1.0);
