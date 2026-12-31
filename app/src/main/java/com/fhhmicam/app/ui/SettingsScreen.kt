@@ -42,7 +42,7 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
     val prefs = state.prefs
     Column(
         // The empty click keeps taps from reaching the camera controls underneath.
-        Modifier.fillMaxSize().background(Palette.Black).clickable(onClick = {})
+        Modifier.fillMaxSize().background(LocalTone.current.background).clickable(onClick = {})
             .verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -67,7 +67,7 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
                     prefs.watermarkText,
                     { onPrefs(prefs.copy(watermarkText = it.take(40))) },
                     Modifier.fillMaxWidth().semantics { contentDescription = "Teks watermark" },
-                    textStyle = TextStyle(color = Palette.Text, fontSize = 14.sp),
+                    textStyle = TextStyle(color = LocalTone.current.text, fontSize = 14.sp),
                     cursorBrush = SolidColor(LocalStyle.current.accent),
                     singleLine = true,
                 )
@@ -130,6 +130,9 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
             Toggle("Kecerahan layar maksimum", prefs.maxBrightness) { onPrefs(prefs.copy(maxBrightness = it)) }
         }
         Section("Tampilan") {
+            Choice("Mode album & setelan", prefs.appearance.label) {
+                onPrefs(prefs.copy(appearance = Appearance.entries.next(prefs.appearance)))
+            }
             Choice("Tema", if (prefs.ios) "Liquid Glass" else "Elegant Pro") { onPrefs(prefs.copy(ios = !prefs.ios)) }
             Choice("Kepadatan kaca", prefs.glass.label) { onPrefs(prefs.copy(glass = GlassDensity.entries.next(prefs.glass))) }
             Choice("Warna", prefs.accent.label) { onPrefs(prefs.copy(accent = Accent.entries.next(prefs.accent))) }
@@ -138,7 +141,7 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
             state.lenses.forEach { LensRow(it) }
         }
         Section("Lainnya") {
-            Choice("Pulihkan setelan bawaan", "") { onPrefs(Prefs()) }
+            Choice("Pulihkan setelan bawaan", "") { onPrefs(Prefs(favorites = prefs.favorites)) }
         }
     }
 }

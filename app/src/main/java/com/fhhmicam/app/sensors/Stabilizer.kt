@@ -13,6 +13,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.tanh
 
 /** A stronger level follows the hand more slowly and needs a wider crop to hide the correction. */
 enum class StabilizerLevel(val label: String, val crop: Float, val smoothing: Float) {
@@ -81,6 +82,51 @@ class CameraPath {
             allowed
         }
 
+        return strip(startNs, readoutNs, middle, correction, scale, limit, level, leftFirst)
+    }
+
+    /**
+     * The same warp for a frame held back long enough to know what came after it. Averaging [halfNs] to both
+     * sides has no lag, so a steady pan needs no correction and shake cannot ripple through.
+     */
+    @Synchronized
+    fun lookAhead(
+        startNs: Long, readoutNs: Long, halfNs: Long, focal: Float, aspect: Float,
+        level: StabilizerLevel, leftFirst: Boolean,
+    ): FloatArray {
+        val middleNs = startNs + readoutNs / 2
+        val middle = at(middleNs)
+        val steady = average(middleNs, halfNs) ?: middle
+        val scale = floatArrayOf(-focal, focal * aspect, 1f)
+        val limit = floatArrayOf(level.maxV, level.maxU, level.maxRoll)
+        // tanh eases into the edge of the crop instead of stopping there.
+        val correction = FloatArray(3) { limit[it] * tanh((middle[it] - steady[it]) * scale[it] / limit[it]) }
+        return strip(startNs, readoutNs, middle, correction, scale, limit, level, leftFirst)
+    }
+
+    /** Gaussian-weighted mean of the path around [timeNs]. */
+    private fun average(timeNs: Long, halfNs: Long): FloatArray? {
+        val sum = FloatArray(3)
+        var weights = 0f
+        var i = count - 1
+        val oldest = maxOf(0, count - SIZE)
+        while (i >= oldest && times[i % SIZE] >= timeNs - halfNs) {
+            val offset = (times[i % SIZE] - timeNs).toFloat() / halfNs
+            if (offset <= 1f) {
+                val weight = exp(-2 * offset * offset)
+                for (axis in 0..2) sum[axis] += angles[i % SIZE][axis] * weight
+                weights += weight
+            }
+            i--
+        }
+        return if (weights > 0f) FloatArray(3) { sum[it] / weights } else null
+    }
+
+    private fun strip(
+        startNs: Long, readoutNs: Long, middle: FloatArray, correction: FloatArray, scale: FloatArray,
+        limit: FloatArray, level: StabilizerLevel, leftFirst: Boolean,
+    ): FloatArray {
+        val aspect = scale[1] / -scale[0]
         val strip = FloatArray((COLUMNS + 1) * 8)
         for (column in 0..COLUMNS) {
             val u = column.toFloat() / COLUMNS
@@ -166,11 +212,22 @@ class Stabilizer(private val sensors: SensorManager) : SensorEventListener {
         thread.quitSafely()
     }
 
-    fun warp(frameNs: Long, aspect: Float): FloatArray {
+    fun warp(frameNs: Long, aspect: Float): FloatArray =
+        path.warp(midExposure(frameNs), readout, focal, aspect, level, leftFirst)
+
+    fun lookAhead(frameNs: Long, halfNs: Long, aspect: Float): FloatArray =
+        path.lookAhead(midExposure(frameNs), readout, halfNs, focal, aspect, level, leftFirst)
+
+    private val readout get() = if (rollingShutter) readoutNs else 0L
+
+    /** Camera time on the gyro's clock. */
+    private fun midExposure(frameNs: Long): Long {
         val offset = if (realtime) 0L else SystemClock.elapsedRealtimeNanos() - System.nanoTime()
-        val start = frameNs + offset + exposureNs / 2
-        return path.warp(start, if (rollingShutter) readoutNs else 0, focal, aspect, level, leftFirst)
+        return frameNs + offset + exposureNs / 2
     }
+
+    /** How much footage to hold back before it is encoded. */
+    val delayNs get() = (level.smoothing.coerceAtMost(0.8f) * 500_000_000).toLong()
 
     override fun onSensorChanged(event: SensorEvent) =
         path.add(event.timestamp, event.values[0], event.values[1], event.values[2])

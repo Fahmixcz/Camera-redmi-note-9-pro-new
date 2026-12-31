@@ -71,6 +71,16 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     private var latest: Target? = null
     private val pixels = ByteBuffer.allocateDirect(METER_W * METER_H * 4).order(ByteOrder.nativeOrder())
     private var encoder: Encoder? = null
+    private lateinit var plain: ShaderProgram
+    private lateinit var warped: ShaderProgram
+    private val history = ArrayDeque<Held>()
+    private val spare = mutableListOf<Target>()
+    private var delayed: Target? = null
+    private var delayedEffect: Target? = null
+    private var lastTimestamp = 0L
+
+    /** A camera frame waiting for its future, so it can be stabilised against it. */
+    private class Held(val target: Target, val timestamp: Long, val arrival: Long)
 
     private class Encoder(
         val surface: EGLSurface,
@@ -133,6 +143,12 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         blurA = null
         blurB = null
         encoder = null
+        history.clear()
+        spare.clear()
+        delayed = null
+        delayedEffect = null
+        plain = ShaderProgram(Shaders.VERTEX, Shaders.COPY)
+        warped = ShaderProgram(Shaders.MESH_VERTEX, Shaders.COPY)
         externalTexture = newTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         surfaceTexture?.release()
         surfaceTexture = SurfaceTexture(externalTexture).also { texture ->
@@ -175,6 +191,11 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
             mesh.put(stabilizing.warp(source.timestamp, size.width.toFloat() / size.height))
             steady.drawMesh(mesh)
         }
+        val recording = encoder
+        if (recording != null && stabilizing != null && source.timestamp != lastTimestamp) {
+            hold(source.timestamp, target.width, target.height)
+        }
+        lastTimestamp = source.timestamp
 
         val shown = effect?.let { current ->
             placed = ease(placed, subject(current))
@@ -196,8 +217,71 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         if (wantThumbnails && frameCount % 15 == 0) updateThumbnails(shown)
         if (scanning && frameCount % 10 == 0) scan(target)
         frameCount++
-        encoder?.let { encode(it, shown) }
+        if (recording != null) {
+            if (stabilizing == null) {
+                encode(recording, shown, System.nanoTime())
+            } else {
+                // Emit every held frame that now has enough footage after it.
+                while (history.size > 1 && history.last().timestamp - history.first().timestamp >= stabilizing.delayNs ||
+                    history.size > maxHeld(target)
+                ) {
+                    release(recording, stabilizing)
+                }
+            }
+        }
         latest = shown
+    }
+
+    private fun maxHeld(frame: Target) = (HELD_BYTES / (frame.width * frame.height * 4)).coerceIn(1, 18)
+
+    /** Keeps an untouched copy of the frame just updated. */
+    private fun hold(timestamp: Long, width: Int, height: Int) {
+        val free = spare.removeLastOrNull()?.takeIf { it.width == width && it.height == height }
+            ?: Target(width, height)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, free.framebuffer)
+        GLES30.glViewport(0, 0, width, height)
+        copy.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
+        GLES30.glUniformMatrix4fv(copy.uniform("uTexMatrix"), 1, false, stMatrix, 0)
+        copy.drawQuad()
+        history.addLast(Held(free, timestamp, System.nanoTime()))
+    }
+
+    /** Stabilises the oldest held frame using the newest one as its horizon, and encodes it. */
+    private fun release(out: Encoder, stabilizing: Stabilizer) {
+        val held = history.removeFirst()
+        val newest = history.lastOrNull()?.timestamp ?: held.timestamp
+        val width = held.target.width
+        val height = held.target.height
+        fun sized(existing: Target?) = existing?.takeIf { it.width == width && it.height == height }
+            ?: Target(width, height).also { existing?.release() }
+        val output = sized(delayed).also { delayed = it }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, output.framebuffer)
+        GLES30.glViewport(0, 0, width, height)
+        warped.use()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, held.target.texture)
+        GLES30.glUniformMatrix4fv(warped.uniform("uTexMatrix"), 1, false, identity, 0)
+        mesh.position(0)
+        mesh.put(stabilizing.lookAhead(held.timestamp, newest - held.timestamp, height.toFloat() / width))
+        warped.drawMesh(mesh)
+        val finished = effect?.let { current ->
+            sized(delayedEffect).also {
+                delayedEffect = it
+                render(current, output.texture, it, placed.x, 1 - placed.y)
+            }
+        } ?: output
+        encode(out, finished, held.arrival)
+        spare += held.target
+    }
+
+    private fun discardHeld() {
+        (history.map { it.target } + spare + listOfNotNull(delayed, delayedEffect)).forEach { it.release() }
+        history.clear()
+        spare.clear()
+        delayed = null
+        delayedEffect = null
     }
 
     private fun subject(current: Effect) = face?.takeUnless { current.tiltShift }
@@ -297,7 +381,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1f(grade.uniform("uTime"), (System.nanoTime() % 100_000_000_000L) / 1e9f)
         GLES30.glUniform2f(grade.uniform("uTexel"), 1.5f / width, 1.5f / height)
         GLES30.glUniform4f(grade.uniform("uTone"), film.warmth, film.saturation, film.contrast, film.lift)
-        GLES30.glUniform3f(grade.uniform("uOptics"), film.grain, film.vignette, film.shoulder)
+        GLES30.glUniform4f(grade.uniform("uOptics"), film.grain, film.vignette, film.shoulder, film.clarity)
         // About 1080 grain cells across the short side, so grain looks the same in the viewfinder and a 16 MP still.
         val cell = minOf(width, height) / 1080f
         GLES30.glUniform2f(grade.uniform("uGrain"), width / maxOf(1f, cell), height / maxOf(1f, cell))
@@ -330,6 +414,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     fun startEncoding(
         surface: Surface, width: Int, height: Int, unmirror: Boolean, intervalNs: Long, stepNs: Long,
     ) = view?.queueEvent {
+        discardHeld()
         val display = EGL14.eglGetCurrentDisplay()
         val configId = IntArray(1)
         EGL14.eglQueryContext(display, EGL14.eglGetCurrentContext(), EGL14.EGL_CONFIG_ID, configId, 0)
@@ -347,8 +432,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         encoder = Encoder(eglSurface, width, height, matrix, intervalNs, stepNs)
     }
 
-    private fun encode(out: Encoder, source: Target) {
-        val now = System.nanoTime()
+    private fun encode(out: Encoder, source: Target, now: Long) {
         if (now - out.lastFrame < out.intervalNs) return
         out.lastFrame = now
         val display = EGL14.eglGetCurrentDisplay()
@@ -365,6 +449,11 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     /** Blocks until the GL thread has let go of the encoder surface. */
     fun stopEncoding() {
         onGlThread {
+            val out = encoder
+            val stabilizing = stabilizer
+            // The frames still held are the end of the recording.
+            if (out != null && stabilizing != null) while (history.isNotEmpty()) release(out, stabilizing)
+            discardHeld()
             encoder?.let { EGL14.eglDestroySurface(EGL14.eglGetCurrentDisplay(), it.surface) }
             encoder = null
         }
@@ -450,6 +539,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
 
     private companion object {
         const val BINS = 64
+        const val HELD_BYTES = 110_000_000
         const val METER_W = 64
         const val METER_H = 48
         const val THUMB = 144

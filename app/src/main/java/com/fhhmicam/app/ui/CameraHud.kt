@@ -1,6 +1,5 @@
 package com.fhhmicam.app.ui
 
-import android.net.Uri
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -66,7 +65,7 @@ private val ZOOM_SLOT = 38.dp
 private enum class Sheet { NONE, CONTROLS, MORE }
 
 @Composable
-fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit, onLive: (Uri) -> Unit) {
+fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit, onAlbum: () -> Unit) {
     var sheet by rememberSaveable { mutableStateOf(Sheet.NONE) }
     var expanded by rememberSaveable { mutableStateOf<Tool?>(null) }
     val settings = {
@@ -123,7 +122,7 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
-                Deck(state, viewModel, onLive)
+                Deck(state, viewModel, onAlbum)
             }
         }
     }
@@ -290,9 +289,9 @@ private fun ModeBar(mode: CaptureMode, onMode: (CaptureMode) -> Unit, onStep: (I
 }
 
 @Composable
-private fun Deck(state: UiState, viewModel: CameraViewModel, onLive: (Uri) -> Unit) {
+private fun Deck(state: UiState, viewModel: CameraViewModel, onAlbum: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 32.dp)) {
-        Box(Modifier.align(Alignment.CenterStart)) { GalleryThumbnail(state.lastMedia, onLive) }
+        Box(Modifier.align(Alignment.CenterStart)) { GalleryThumbnail(state.lastMedia, onAlbum) }
         Box(Modifier.align(Alignment.Center)) { Shutter(state) { viewModel.shutter() } }
         Box(Modifier.align(Alignment.CenterEnd)) {
             if (state.recording) {

@@ -22,6 +22,16 @@ void main() {
 }
 """
 
+    const val COPY = """#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+in vec2 vUv;
+out vec4 color;
+void main() {
+    color = texture(uTexture, vUv);
+}
+"""
+
     const val EXTERNAL_COPY = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision mediump float;
@@ -102,8 +112,8 @@ uniform float uTime;
 uniform vec2 uTexel;
 // Warmth, saturation, S-curve contrast, lifted blacks.
 uniform vec4 uTone;
-// Grain, vignette, highlight shoulder.
-uniform vec3 uOptics;
+// Grain, vignette, highlight shoulder, clarity.
+uniform vec4 uOptics;
 uniform vec2 uGrain;
 in vec2 vUv;
 out vec4 color;
@@ -157,9 +167,22 @@ vec3 exposureMap(float l) {
 
 float at(float x, float y) { return luma(texture(uTexture, vUv + vec2(x, y) * uTexel).rgb); }
 
+// Sharpens one pixel wide and stays within the neighbours' range, so edges get crisp without halos.
+vec3 clarify(vec3 c) {
+    if (uOptics.w <= 0.0) return c;
+    vec2 step = uTexel / 1.5;
+    vec3 a = texture(uTexture, vUv + vec2(step.x, 0.0)).rgb;
+    vec3 b = texture(uTexture, vUv - vec2(step.x, 0.0)).rgb;
+    vec3 d = texture(uTexture, vUv + vec2(0.0, step.y)).rgb;
+    vec3 e = texture(uTexture, vUv - vec2(0.0, step.y)).rgb;
+    vec3 low = min(c, min(min(a, b), min(d, e)));
+    vec3 high = max(c, max(max(a, b), max(d, e)));
+    return clamp(c + uOptics.w * (4.0 * c - a - b - d - e), low, high);
+}
+
 void main() {
     vec3 source = texture(uTexture, vUv).rgb;
-    vec3 result = clamp(look(clamp(grade(source), 0.0, 1.0)), 0.0, 1.0);
+    vec3 result = clamp(look(clamp(grade(clarify(source)), 0.0, 1.0)), 0.0, 1.0);
     if (uPeaking) {
         float gx = at(1.0, -1.0) + 2.0 * at(1.0, 0.0) + at(1.0, 1.0)
                  - at(-1.0, -1.0) - 2.0 * at(-1.0, 0.0) - at(-1.0, 1.0);

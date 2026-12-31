@@ -1,5 +1,8 @@
 package com.fhhmicam.app
 
+import com.fhhmicam.app.camera.CaptureMode
+import kotlinx.coroutines.flow.update
+import android.provider.MediaStore
 import android.Manifest
 import android.content.pm.PackageManager
 import android.opengl.GLSurfaceView
@@ -31,6 +34,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         granted = hasCamera()
         if (!granted) requestPermissions()
+        if (intent.action == MediaStore.INTENT_ACTION_VIDEO_CAMERA) viewModel.state.update { it.copy(mode = CaptureMode.VIDEO) }
         setContent {
             val prefs = viewModel.state.collectAsState().value.prefs
             LaunchedEffect(prefs.keepScreenOn, prefs.maxBrightness) { screen(prefs.keepScreenOn, prefs.maxBrightness) }
@@ -74,6 +78,7 @@ class MainActivity : ComponentActivity() {
         if (keyCode != KeyEvent.KEYCODE_VOLUME_UP && keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.onKeyDown(keyCode, event)
         }
+        if (viewModel.covered) return super.onKeyDown(keyCode, event)
         val state = viewModel.state.value
         when (state.prefs.volumeKey) {
             VolumeKey.VOLUME -> return super.onKeyDown(keyCode, event)

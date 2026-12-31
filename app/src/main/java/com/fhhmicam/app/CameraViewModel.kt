@@ -181,6 +181,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val saver = DngSaver(application)
     private val sound = MediaActionSound()
 
+    /** Album or settings is in front, so the volume keys must not take pictures. */
+    var covered = false
+
     private var surface: Surface? = null
     private var session: SessionConfig? = null
     private var recorder: VideoRecorderEngine? = null
@@ -434,7 +437,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     /** Waits for the second half of the clip, then turns the saved JPEG into a motion photo. */
     private fun attachClip(engine: LivePhotoEngine, photo: Uri, shutterUs: Long, hint: Int) {
         viewModelScope.launch {
-            delay(((shutterUs + LIVE_HALF_US - System.nanoTime() / 1000) / 1000 + 200).coerceAtLeast(0))
+            delay(((shutterUs + LIVE_HALF_US - System.nanoTime() / 1000) / 1000 + 700).coerceAtLeast(0))
             withContext(Dispatchers.IO) {
                 val clip = File.createTempFile("live", ".mp4", context.cacheDir)
                 runCatching {
@@ -800,6 +803,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val uri = engine.stop()
         if (uri == null) report("Rekaman tidak menghasilkan gambar")
         state.update { it.copy(recordingSeconds = null, lastMedia = uri ?: it.lastMedia) }
+    }
+
+    fun refreshLatest() {
+        viewModelScope.launch {
+            val latest = withContext(Dispatchers.IO) { latestMedia() }
+            state.update { it.copy(lastMedia = latest) }
+        }
     }
 
     private fun latestMedia(): Uri? {

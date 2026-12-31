@@ -43,12 +43,15 @@ adb shell input tap 540 900; shot focus; alive
 tap Rana; sleep 10
 [ "$(media jpg)" -ge 1 ]; alive
 [ "$(adb shell ls /sdcard/DCIM/FhhmiCam | grep -c 'MP\.jpg')" -ge 1 ]
-tap 'Open last capture'; sleep 20; shot live-viewer
+tap 'Open last capture'; sleep 5; shot album-photo
+tap 'Putar Live'; sleep 20; shot live-viewer
 tap BOUNCE; shot live-bounce
 tap 'LONG EXPOSURE'; sleep 45; shot live-exposure
 before=$(media jpg); tap Simpan; sleep 4
 [ "$(media jpg)" -eq $((before + 1)) ]; alive
 tap Selesai; sleep 2
+tap Info; shot album-info
+tap Album; shot album; tap Kamera; sleep 2
 tap '\.5'; adb exec-out screencap -p > shots/wide.png; alive
 
 tap SINEMATIK; tap VIDEO; tap DOKUMEN; sleep 4; shot document

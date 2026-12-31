@@ -1,10 +1,14 @@
 package com.fhhmicam.app.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
-import android.provider.MediaStore
 import android.util.Size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -91,8 +95,16 @@ val IosStyle = Style(Palette.Yellow, FontFamily.Default, CircleShape, tint = 0.6
 
 val LocalStyle = staticCompositionLocalOf { IosStyle }
 
+/** Colours that follow light and dark mode. The viewfinder stays dark in both, as on the iPhone. */
+class Tone(val background: Color, val glass: Color, val text: Color)
+
+val DarkTone = Tone(Palette.Black, Palette.Glass, Palette.Text)
+val LightTone = Tone(Color(0xFFF2F2F7), Color.White, Color(0xFF111111))
+
+val LocalTone = staticCompositionLocalOf { DarkTone }
+
 @Composable
-fun Label(text: String, color: Color = Palette.Text, modifier: Modifier = Modifier, bold: Boolean = false, size: Int = 13) {
+fun Label(text: String, color: Color = LocalTone.current.text, modifier: Modifier = Modifier, bold: Boolean = false, size: Int = 13) {
     // Tabular figures keep live readouts from jittering.
     val style = TextStyle(
         color = color,
@@ -110,14 +122,29 @@ fun <T> List<T>.next(current: T) = this[(indexOf(current) + 1) % size]
 @Composable
 fun Modifier.glass(shape: Shape): Modifier {
     val style = LocalStyle.current
-    val rim = if (style.tint != null) {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f)))
-    } else {
-        SolidColor(Palette.Border)
+    val tone = LocalTone.current
+    if (style.tint == null) {
+        return clip(shape).background(tone.glass.copy(alpha = 0.88f)).border(0.75.dp, Palette.Border, shape)
     }
+    // Light catches the upper left edge and leaves again at the lower right, as on a curved pane.
+    val rim = Brush.linearGradient(
+        0f to Color.White.copy(alpha = 0.55f), 0.45f to Color.White.copy(alpha = 0.07f), 1f to Color.White.copy(alpha = 0.32f),
+    )
+    val sheen = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.13f), 0.5f to Color.Transparent)
     // No backdrop blur behind the GL surface, so the tint is denser than true glass to stay legible.
-    val fill = style.tint?.let { Palette.Glass.copy(alpha = it) } ?: Palette.Surface.copy(alpha = 0.88f)
-    return clip(shape).background(fill).border(0.75.dp, rim, shape)
+    return clip(shape).background(tone.glass.copy(alpha = style.tint)).background(sheen).border(0.8.dp, rim, shape)
+}
+
+/** Glass controls give a little under the finger and spring back. */
+@Composable
+fun Modifier.pressable(onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(0.5f, 600f), label = "press")
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }.clickable(source, indication = null, onClick = onClick)
 }
 
 @Composable
@@ -128,21 +155,20 @@ fun Chip(text: String, active: Boolean, onClick: () -> Unit) {
         Modifier
             .heightIn(min = 34.dp)
             .widthIn(min = 40.dp)
-            .glass(style.shape)
-            .clickable {
+            .pressable {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
+            .glass(style.shape)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
-    ) { Label(text, if (active) style.accent else Palette.Text, size = 12) }
+    ) { Label(text, if (active) style.accent else LocalTone.current.text, size = 12) }
 }
 
 @Composable
 fun IconChip(icon: Int, description: String, active: Boolean, onClick: () -> Unit, size: Dp = 40.dp) {
     Box(
-        Modifier.size(size).glass(CircleShape)
-            .clickable(onClick = onClick)
+        Modifier.size(size).pressable(onClick).glass(CircleShape)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
@@ -208,30 +234,24 @@ fun Dial(name: String, labels: List<String>, index: Int, onIndex: (Int) -> Unit)
 }
 
 @Composable
-fun GalleryThumbnail(media: Uri?, onLive: (Uri) -> Unit) {
+fun GalleryThumbnail(media: Uri?, onOpen: () -> Unit) {
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(null, media) {
         value = withContext(Dispatchers.IO) {
             media?.let { runCatching { context.contentResolver.loadThumbnail(it, Size(192, 192), null) }.getOrNull() }
         }
     }
-    var failed by remember(media) { mutableStateOf(false) }
     Box(
         Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Palette.Surface)
             .border(1.dp, Palette.Border, RoundedCornerShape(12.dp))
-            .clickable(enabled = media != null) {
-                val target = media ?: return@clickable
-                if (displayName(context, target)?.endsWith("MP.jpg") == true) onLive(target)
-                else failed = !openExternally(context, target)
-            }
+            .clickable(onClick = onOpen)
             .semantics { contentDescription = "Open last capture" },
         contentAlignment = Alignment.Center,
     ) {
         bitmap?.let { Image(it.asImageBitmap(), null, Modifier.size(48.dp), contentScale = ContentScale.Crop) }
-        if (failed) Label("No app", Palette.Red, size = 10)
     }
 }
 
@@ -239,10 +259,6 @@ fun openExternally(context: Context, media: Uri): Boolean {
     val view = Intent(Intent.ACTION_VIEW, media).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     return runCatching { context.startActivity(view) }.isSuccess
 }
-
-private fun displayName(context: Context, media: Uri): String? =
-    context.contentResolver.query(media, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) else null }
 
 @Composable
 fun ChipRow(content: @Composable () -> Unit) {

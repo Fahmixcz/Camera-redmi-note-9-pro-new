@@ -42,6 +42,8 @@ enum class GlassDensity(val label: String, val tint: Float) { CRYSTAL("Crystal",
 
 enum class Zebra(val label: String, val threshold: Float) { OFF("Off", 0f), IRE70("70%", 0.70f), IRE95("95%", 0.95f) }
 
+enum class Appearance(val label: String) { AUTO("Ikuti HP"), DARK("Gelap"), LIGHT("Terang") }
+
 data class Prefs(
     val ios: Boolean = true,
     val accent: Accent = Accent.YELLOW,
@@ -69,6 +71,8 @@ data class Prefs(
     val trend: Look = Look.DIGICAM,
     val keepScreenOn: Boolean = true,
     val maxBrightness: Boolean = false,
+    val appearance: Appearance = Appearance.AUTO,
+    val favorites: Set<String> = emptySet(),
     val videoLimitSeconds: Int = 0,
     val live: Boolean = true,
     val tools: Set<Tool> = setOf(Tool.FLASH, Tool.LIVE),
@@ -112,6 +116,8 @@ private val PROCESSING = stringPreferencesKey("processing")
 private val TREND = stringPreferencesKey("trend")
 private val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
 private val BRIGHT = booleanPreferencesKey("max_brightness")
+private val APPEARANCE = stringPreferencesKey("appearance")
+private val FAVORITES = stringSetPreferencesKey("favorites")
 private val LIVE = booleanPreferencesKey("live_photo")
 private val TOOLS = stringSetPreferencesKey("pinned_tools")
 private val VIDEO_LIMIT = intPreferencesKey("video_limit")
@@ -163,6 +169,8 @@ class SettingsStore(private val context: Context) {
             trend = p.enum(TREND, d.trend),
             keepScreenOn = p[SCREEN_ON] ?: d.keepScreenOn,
             maxBrightness = p[BRIGHT] ?: d.maxBrightness,
+            appearance = p.enum(APPEARANCE, d.appearance),
+            favorites = p[FAVORITES] ?: d.favorites,
             videoLimitSeconds = p[VIDEO_LIMIT] ?: d.videoLimitSeconds,
             live = p[LIVE] ?: d.live,
             tools = p[TOOLS]?.let { names -> Tool.entries.filter { it.name in names }.toSet() } ?: d.tools,
@@ -209,6 +217,8 @@ class SettingsStore(private val context: Context) {
             it[TREND] = prefs.trend.name
             it[SCREEN_ON] = prefs.keepScreenOn
             it[BRIGHT] = prefs.maxBrightness
+            it[APPEARANCE] = prefs.appearance.name
+            it[FAVORITES] = prefs.favorites
             it[VIDEO_LIMIT] = prefs.videoLimitSeconds
             it[LIVE] = prefs.live
             it[TOOLS] = prefs.tools.map(Tool::name).toSet()

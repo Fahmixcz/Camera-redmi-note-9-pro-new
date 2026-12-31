@@ -40,6 +40,19 @@ class StabilizerTest {
     }
 
     @Test
+    fun lookAheadLeavesASteadyPanAloneAndCancelsShake() {
+        val pan = CameraPath()
+        for (i in 0..200) pan.add(i * 5_000_000L, 0f, 0.2f, 0f)
+        val panned = pan.lookAhead(500_000_000, 0, 300_000_000, 0.75f, 4f / 3, level, false)
+        assertEquals(0.5f, sample(panned).first, 2e-3f)
+
+        val shake = CameraPath()
+        for (i in 0..200) shake.add(i * 5_000_000L, 0f, if (i / 10 % 2 == 0) 0.4f else -0.4f, 0f)
+        val held = shake.lookAhead(550_000_000, 0, 300_000_000, 0.75f, 4f / 3, level, false)
+        assertTrue(kotlin.math.abs(sample(held).first - 0.5f) > 0.005f)
+    }
+
+    @Test
     fun hardShakeNeverSamplesOutsideTheFrame() {
         for (level in StabilizerLevel.entries) for (x in floatArrayOf(-5f, 5f)) for (z in floatArrayOf(-5f, 5f)) {
             val path = CameraPath()

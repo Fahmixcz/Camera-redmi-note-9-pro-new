@@ -1,5 +1,6 @@
 package com.fhhmicam.app.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.Context
 import android.net.Uri
 import android.opengl.GLSurfaceView
@@ -50,6 +51,14 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
     val prefs = state.prefs
     var settings by rememberSaveable { mutableStateOf(false) }
     var viewing by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var album by rememberSaveable { mutableStateOf(false) }
+    val dark = when (prefs.appearance) {
+        Appearance.AUTO -> isSystemInDarkTheme()
+        Appearance.DARK -> true
+        Appearance.LIGHT -> false
+    }
+    val tone = if (dark) DarkTone else LightTone
+    LaunchedEffect(album, settings) { viewModel.covered = album || settings }
     val style = if (prefs.ios) {
         Style(Color(prefs.accent.argb), IosStyle.font, IosStyle.shape, prefs.glass.tint)
     } else {
@@ -88,14 +97,24 @@ fun CameraScreen(viewModel: CameraViewModel, createView: (Context) -> GLSurfaceV
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = blink.value }.background(Palette.Black))
                 Status(state, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
             }
-            CameraHud(state, viewModel, onSettings = { settings = true }, onLive = { viewing = it })
+            CameraHud(state, viewModel, onSettings = { settings = true }, onAlbum = { album = true })
+            if (album) {
+                CompositionLocalProvider(LocalTone provides tone) {
+                    Gallery(
+                        state.lastMedia, prefs.favorites, { viewModel.setPrefs(prefs.copy(favorites = it)) },
+                        onLive = { viewing = it }, onChanged = viewModel::refreshLatest, onClose = { album = false },
+                    )
+                }
+            }
             viewing?.let {
                 BackHandler { viewing = null }
                 LiveViewer(it) { viewing = null }
             }
             if (settings) {
                 BackHandler { settings = false }
-                SettingsScreen(state, viewModel::setPrefs) { settings = false }
+                CompositionLocalProvider(LocalTone provides tone) {
+                    SettingsScreen(state, viewModel::setPrefs) { settings = false }
+                }
             }
         }
     }

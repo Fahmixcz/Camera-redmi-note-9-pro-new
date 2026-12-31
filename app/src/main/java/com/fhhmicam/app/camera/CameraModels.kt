@@ -71,10 +71,11 @@ enum class Look(
     val vignette: Float = 0f,
     val shoulder: Float = 0f,
     val dated: Boolean = false,
+    val clarity: Float = 0f,
 ) {
     NONE("Asli"),
-    LENS("Lensa halus", 0.008f, 1.03f, 0.12f, 0f, 0.012f, 0.14f, 0.6f),
-    DIGICAM("Digicam 2000", -0.02f, 1.15f, 0.3f, 0f, 0.035f, 0.1f, 0f, dated = true),
+    LENS("Lensa jernih", 0.008f, 1.04f, 0.12f, 0f, 0.007f, 0.1f, 0.6f, clarity = 0.3f),
+    DIGICAM("Digicam 2000", -0.02f, 1.15f, 0.3f, 0f, 0.035f, 0.1f, 0f, dated = true, clarity = 0.35f),
     FILM("Film 400", 0.04f, 0.92f, 0.15f, 0.045f, 0.07f, 0.2f, 0.8f),
     DISPOSABLE("Sekali Pakai", 0.06f, 1.05f, 0.25f, 0.03f, 0.09f, 0.42f, 0.4f, dated = true),
     GOLDEN("Golden Hour", 0.09f, 1.12f, 0.15f, 0.01f, 0.015f, 0.15f, 0.6f),
