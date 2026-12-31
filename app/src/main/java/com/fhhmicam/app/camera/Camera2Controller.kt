@@ -73,7 +73,7 @@ class Camera2Controller(
     }
 
     @SuppressLint("MissingPermission")
-    fun open(lens: Lens, surface: Surface, stillSize: Size?, raw: Boolean, targetFps: Int, params: CaptureParams) = handler.post {
+    fun open(lens: Lens, surface: Surface, stillSize: Size?, raw: Boolean, targetFps: Int, params: CaptureParams): Boolean = handler.post {
         closeNow()
         reopen = { open(lens, surface, stillSize, raw, targetFps, this.params) }
         val still = stillSize?.let { if (safety == 0) it else stillSize(lens.jpegSizes, safety) { size -> size.pixels } }
@@ -157,7 +157,7 @@ class Camera2Controller(
             setOnImageAvailableListener({ it.acquireNextImage()?.let(onImage) }, handler)
         }
 
-    fun update(params: CaptureParams) = handler.post {
+    fun update(params: CaptureParams): Boolean = handler.post {
         val refocus = params.focusPoint != null && params.focusPoint != this.params.focusPoint
         this.params = params
         startPreview()
