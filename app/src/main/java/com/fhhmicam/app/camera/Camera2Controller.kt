@@ -41,6 +41,9 @@ class Camera2Controller(
     private val executor = Executor { handler.post(it) }
 
     private var generation = 0
+    private var safety = 0
+    private var dead = false
+    private var reopen: () -> Unit = {}
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var jpegReader: ImageReader? = null
@@ -70,13 +73,17 @@ class Camera2Controller(
     }
 
     @SuppressLint("MissingPermission")
-    fun open(lens: Lens, surface: Surface, stillSize: Size?, targetFps: Int, params: CaptureParams) = handler.post {
+    fun open(lens: Lens, surface: Surface, stillSize: Size?, raw: Boolean, targetFps: Int, params: CaptureParams) = handler.post {
         closeNow()
+        reopen = { open(lens, surface, stillSize, raw, targetFps, this.params) }
+        val still = stillSize?.let { if (safety == 0) it else stillSize(lens.jpegSizes, safety) { size -> size.pixels } }
+        // An unused RAW stream still costs the HAL memory, and some vendor HALs crash over it.
+        val withRaw = still != null && raw && lens.raw && safety == 0
         val current = generation
         this.lens = lens
         this.preview = surface
         this.params = params
-        video = stillSize == null
+        video = still == null
         fps = lens.fpsRanges.filter { it.upper == targetFps }.maxByOrNull { it.lower }
             ?: lens.fpsRanges.filter { it.upper <= targetFps }.maxByOrNull { it.upper * 1000 + it.lower }
             ?: Range(30, 30)
@@ -87,17 +94,33 @@ class Camera2Controller(
                 override fun onOpened(camera: CameraDevice) {
                     if (current != generation) return camera.close()
                     device = camera
-                    createSession(camera, current, stillSize, withRaw = stillSize != null && lens.raw)
+                    createSession(camera, current, still, withRaw)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) = camera.close()
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    if (current == generation) onError("Camera ${lens.id} failed (error $error)")
+                    if (current != generation) return
+                    val size = still?.let { "${it.width}x${it.height}" } ?: "video"
+                    recover("Kamera ${lens.id} error $error ($size${if (withRaw) " + RAW" else ""})")
                 }
             })
         }.onFailure { onError("Cannot open camera ${lens.id}: ${it.message}") }
+    }
+
+    /** Reopens with a lighter configuration; once out of options, the next shutter press tries again. */
+    private fun recover(problem: String) {
+        closeNow()
+        if (safety == SAFEST_LEVEL) {
+            dead = true
+            return onError(problem)
+        }
+        safety++
+        onError("$problem. Membuka ulang, mode aman $safety")
+        val current = generation
+        // The camera service needs a moment to restart a crashed HAL.
+        handler.postDelayed({ if (current == generation) reopen() }, 1_000)
     }
 
     private fun createSession(camera: CameraDevice, current: Int, stillSize: Size?, withRaw: Boolean) {
@@ -117,7 +140,7 @@ class Camera2Controller(
             override fun onConfigureFailed(s: CameraCaptureSession) {
                 if (current != generation) return
                 if (withRaw) createSession(camera, current, stillSize, withRaw = false)
-                else onError("Stream configuration rejected by the camera HAL")
+                else recover("Kamera menolak konfigurasi ${stillSize?.width}x${stillSize?.height}")
             }
         }
         // Inside runCatching: the preview surface can be abandoned while the camera is still opening.
@@ -322,6 +345,7 @@ class Camera2Controller(
 
     fun capture(format: OutputFormat, jpegOrientation: Int, done: (StillCapture?) -> Unit) = handler.post {
         val lens = lens
+        if (dead) reopen()
         if (lens == null || session == null || pending != null) return@post done(null)
         val wantsRaw = format != OutputFormat.JPG && rawReader != null
         val wantsJpeg = format != OutputFormat.RAW || !wantsRaw
@@ -398,6 +422,7 @@ class Camera2Controller(
     fun close() = handler.post { closeNow() }
 
     private fun closeNow() {
+        dead = false
         generation++
         abort()
         runCatching { device?.close() }

@@ -90,13 +90,21 @@ class Lens(
     /** Native full-resolution JPEG, only when the vendor HAL advertises it to third-party apps. */
     val fullResSize: Size? = jpegSizes.maxByOrNull { it.pixels }?.takeIf { it.pixels >= 48_000_000 }
 
-    val binnedSize: Size = jpegSizes.filter { it.pixels < 48_000_000 }.maxBy { it.pixels }
+    val binnedSize: Size = stillSize(jpegSizes, 0) { it.pixels }
 
     val evMin get() = evRange.lower * evStep
     val evMax get() = evRange.upper * evStep
 }
 
 val Size.pixels get() = width.toLong() * height
+
+/** Levels of caution for a HAL that crashes: the largest size under 17MP, then 9MP, then 3.2MP. */
+const val SAFEST_LEVEL = 2
+
+fun <T> stillSize(sizes: List<T>, level: Int, pixels: (T) -> Long): T {
+    val cap = longArrayOf(17_000_000, 9_000_000, 3_200_000)[level]
+    return sizes.filter { pixels(it) <= cap }.maxByOrNull(pixels) ?: sizes.minBy(pixels)
+}
 
 /** null means automatic. */
 data class ManualControls(

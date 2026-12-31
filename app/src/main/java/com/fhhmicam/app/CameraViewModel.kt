@@ -143,7 +143,7 @@ private const val PLAYBACK_FPS = 30
 
 private data class LiveConfig(val preview: Size, val lensId: String, val unmirror: Boolean)
 
-private data class SessionConfig(val lensId: String, val preview: Size, val still: Size?, val fps: Int)
+private data class SessionConfig(val lensId: String, val preview: Size, val still: Size?, val raw: Boolean, val fps: Int)
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
     private val context: Context get() = getApplication()
@@ -333,11 +333,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val spec = s.activeVideoSpec
             val wanted = Size(spec.width, spec.height)
             val size = wanted.takeIf { it in lens.previewSizes } ?: previewSize(lens, 16f / 9f)
-            return SessionConfig(lens.id, size, null, if (s.mode == CaptureMode.TIMELAPSE) 30 else spec.fps)
+            return SessionConfig(lens.id, size, null, false, if (s.mode == CaptureMode.TIMELAPSE) 30 else spec.fps)
         }
         val ratio = if (s.viewfinderAspect == Aspect.R16_9) 16f / 9f else 4f / 3f
         val still = lens.fullResSize.takeIf { s.fullRes && (s.mode == CaptureMode.PHOTO || s.mode == CaptureMode.PRO) } ?: lens.binnedSize
-        return SessionConfig(lens.id, previewSize(lens, ratio), still, 30)
+        return SessionConfig(lens.id, previewSize(lens, ratio), still, s.prefs.format != OutputFormat.JPG, 30)
     }
 
     private fun previewSize(lens: Lens, ratio: Float): Size =
@@ -362,7 +362,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             session = config
             renderer.setBufferSize(config.preview)
-            controller.open(s.lens!!, surface, config.still, config.fps, s.params)
+            controller.open(s.lens!!, surface, config.still, config.raw, config.fps, s.params)
         }
         syncLive(s, config.preview)
     }
