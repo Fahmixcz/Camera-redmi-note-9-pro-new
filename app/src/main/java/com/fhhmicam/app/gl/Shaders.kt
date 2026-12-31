@@ -50,25 +50,63 @@ uniform vec2 uStep;
 in vec2 vUv;
 out vec4 color;
 void main() {
-    vec3 sum = texture(uTexture, vUv).rgb * 0.227;
-    sum += (texture(uTexture, vUv + uStep).rgb + texture(uTexture, vUv - uStep).rgb) * 0.195;
-    sum += (texture(uTexture, vUv + uStep * 2.0).rgb + texture(uTexture, vUv - uStep * 2.0).rgb) * 0.122;
-    sum += (texture(uTexture, vUv + uStep * 3.0).rgb + texture(uTexture, vUv - uStep * 3.0).rgb) * 0.054;
-    sum += (texture(uTexture, vUv + uStep * 4.0).rgb + texture(uTexture, vUv - uStep * 4.0).rgb) * 0.016;
-    color = vec4(sum, 1.0);
+    vec4 sum = texture(uTexture, vUv) * 0.227;
+    sum += (texture(uTexture, vUv + uStep) + texture(uTexture, vUv - uStep)) * 0.195;
+    sum += (texture(uTexture, vUv + uStep * 2.0) + texture(uTexture, vUv - uStep * 2.0)) * 0.122;
+    sum += (texture(uTexture, vUv + uStep * 3.0) + texture(uTexture, vUv - uStep * 3.0)) * 0.054;
+    sum += (texture(uTexture, vUv + uStep * 4.0) + texture(uTexture, vUv - uStep * 4.0)) * 0.016;
+    color = sum;
 }
 """
 
-    /** Mixes the blurred copy back in outside the subject ellipse or tilt-shift band, and softens skin. */
+    /** Blur weight of a pixel: the background only, so the subject cannot smear a halo around itself. */
+    const val PREMASK = """#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+uniform sampler2D uMask;
+uniform bool uBand;
+uniform bool uTopFirst;
+in vec2 vUv;
+out vec4 color;
+void main() {
+    float subject = uBand ? 0.0 : texture(uMask, vec2(vUv.x, uTopFirst ? vUv.y : 1.0 - vUv.y)).r;
+    float weight = max(1.0 - smoothstep(0.2, 0.7, subject), 0.004);
+    color = vec4(texture(uTexture, vUv).rgb * weight, weight);
+}
+"""
+
+    /** A filled disc, like the aperture of a lens, instead of a soft Gaussian. */
+    const val BOKEH = """#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+uniform vec2 uStep;
+in vec2 vUv;
+out vec4 color;
+void main() {
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 64; i++) {
+        float r = sqrt((float(i) + 0.5) / 64.0);
+        float a = float(i) * 2.39996;
+        sum += texture(uTexture, vUv + vec2(cos(a), sin(a)) * r * uStep);
+    }
+    color = sum / 64.0;
+}
+"""
+
+    /** Lays the sharp subject over the blurred background, applies portrait lighting and softens skin. */
     const val COMPOSE = """#version 300 es
 precision mediump float;
 uniform sampler2D uTexture;
 uniform sampler2D uBlurred;
+uniform sampler2D uMask;
 uniform bool uBand;
+uniform bool uTopFirst;
 uniform bool uSmooth;
+uniform int uLight;
 uniform vec2 uCenter;
 uniform vec2 uRadius;
 uniform vec2 uTexel;
+uniform vec2 uMaskTexel;
 in vec2 vUv;
 out vec4 color;
 
@@ -78,9 +116,33 @@ bool skin(vec3 c) {
     return cb > 0.30 && cb < 0.50 && cr > 0.52 && cr < 0.68;
 }
 
+// The mask is coarse; weighting its neighbours by colour snaps the edge onto the real outline.
+float subject(vec3 here) {
+    float sum = 0.0;
+    float weights = 0.0;
+    for (int x = -2; x <= 2; x++) {
+        for (int y = -2; y <= 2; y++) {
+            vec2 at = vUv + vec2(x, y) * uMaskTexel * 0.7;
+            vec3 d = texture(uTexture, at).rgb - here;
+            float w = exp(-dot(d, d) * 40.0 - float(x * x + y * y) * 0.2);
+            sum += w * texture(uMask, vec2(at.x, uTopFirst ? at.y : 1.0 - at.y)).r;
+            weights += w;
+        }
+    }
+    return smoothstep(0.25, 0.75, sum / weights);
+}
+
 void main() {
     vec3 sharp = texture(uTexture, vUv).rgb;
-    if (uSmooth && skin(sharp)) {
+    vec4 soft = texture(uBlurred, vUv);
+    vec3 back = soft.rgb / max(soft.a, 0.0001);
+    if (uBand) {
+        float away = smoothstep(1.0, 2.2, abs((vUv.y - uCenter.y) / uRadius.y));
+        color = vec4(mix(sharp, back, away), 1.0);
+        return;
+    }
+    float inside = subject(sharp);
+    if (uSmooth && inside > 0.0 && skin(sharp)) {
         vec3 sum = sharp;
         float weights = 1.0;
         for (int x = -2; x <= 2; x++) {
@@ -94,9 +156,20 @@ void main() {
         }
         sharp = sum / weights;
     }
-    vec2 offset = (vUv - uCenter) / uRadius;
-    float mask = uBand ? smoothstep(1.0, 2.2, abs(offset.y)) : smoothstep(1.0, 1.6, length(offset));
-    color = vec4(mix(sharp, texture(uBlurred, vUv).rgb, mask), 1.0);
+    float l = dot(sharp, vec3(0.2126, 0.7152, 0.0722));
+    // 1 studio, 2 contour, 3 stage, 4 stage mono, 5 high-key mono.
+    if (uLight == 1) sharp += sharp * (1.0 - sharp) * 0.35;
+    if (uLight == 2) sharp = mix(sharp, sharp * sharp * (3.0 - 2.0 * sharp), 0.8) * 0.97;
+    if (uLight == 3 || uLight == 4) {
+        float spot = 1.0 - smoothstep(0.7, 2.0, length((vUv - uCenter) / uRadius));
+        sharp = (uLight == 4 ? vec3(l) : sharp) * (0.55 + 0.6 * spot);
+        back = vec3(0.0);
+    }
+    if (uLight == 5) {
+        sharp = vec3(clamp((l - 0.5) * 1.1 + 0.58, 0.0, 1.0));
+        back = vec3(1.0);
+    }
+    color = vec4(mix(back, sharp, inside), 1.0);
 }
 """
 

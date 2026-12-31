@@ -1,5 +1,7 @@
 package com.fhhmicam.app.ui
 
+import com.fhhmicam.app.camera.PortraitLight
+import com.fhhmicam.app.camera.NightTime
 import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -73,6 +75,8 @@ data class Prefs(
     val maxBrightness: Boolean = false,
     val appearance: Appearance = Appearance.AUTO,
     val favorites: Set<String> = emptySet(),
+    val portraitLight: PortraitLight = PortraitLight.NATURAL,
+    val nightTime: NightTime = NightTime.AUTO,
     val videoLimitSeconds: Int = 0,
     val live: Boolean = true,
     val tools: Set<Tool> = setOf(Tool.FLASH, Tool.LIVE),
@@ -118,6 +122,8 @@ private val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
 private val BRIGHT = booleanPreferencesKey("max_brightness")
 private val APPEARANCE = stringPreferencesKey("appearance")
 private val FAVORITES = stringSetPreferencesKey("favorites")
+private val LIGHT = stringPreferencesKey("portrait_light")
+private val NIGHT_TIME = stringPreferencesKey("night_time")
 private val LIVE = booleanPreferencesKey("live_photo")
 private val TOOLS = stringSetPreferencesKey("pinned_tools")
 private val VIDEO_LIMIT = intPreferencesKey("video_limit")
@@ -171,6 +177,8 @@ class SettingsStore(private val context: Context) {
             maxBrightness = p[BRIGHT] ?: d.maxBrightness,
             appearance = p.enum(APPEARANCE, d.appearance),
             favorites = p[FAVORITES] ?: d.favorites,
+            portraitLight = p.enum(LIGHT, d.portraitLight),
+            nightTime = p.enum(NIGHT_TIME, d.nightTime),
             videoLimitSeconds = p[VIDEO_LIMIT] ?: d.videoLimitSeconds,
             live = p[LIVE] ?: d.live,
             tools = p[TOOLS]?.let { names -> Tool.entries.filter { it.name in names }.toSet() } ?: d.tools,
@@ -219,6 +227,8 @@ class SettingsStore(private val context: Context) {
             it[BRIGHT] = prefs.maxBrightness
             it[APPEARANCE] = prefs.appearance.name
             it[FAVORITES] = prefs.favorites
+            it[LIGHT] = prefs.portraitLight.name
+            it[NIGHT_TIME] = prefs.nightTime.name
             it[VIDEO_LIMIT] = prefs.videoLimitSeconds
             it[LIVE] = prefs.live
             it[TOOLS] = prefs.tools.map(Tool::name).toSet()

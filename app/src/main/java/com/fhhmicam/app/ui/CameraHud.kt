@@ -1,5 +1,7 @@
 package com.fhhmicam.app.ui
 
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -121,8 +123,10 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit
                     },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
                 Deck(state, viewModel, onAlbum)
+                Box(Modifier.padding(horizontal = 16.dp).glass(CircleShape)) {
+                    ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
+                }
             }
         }
     }
@@ -291,8 +295,14 @@ private fun ModeBar(mode: CaptureMode, onMode: (CaptureMode) -> Unit, onStep: (I
 @Composable
 private fun Deck(state: UiState, viewModel: CameraViewModel, onAlbum: () -> Unit) {
     Box(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 32.dp)) {
-        Box(Modifier.align(Alignment.CenterStart)) { GalleryThumbnail(state.lastMedia, onAlbum) }
-        Box(Modifier.align(Alignment.Center)) { Shutter(state) { viewModel.shutter() } }
+        Box(Modifier.align(Alignment.CenterStart)) {
+            val pausable = state.recording && (state.mode == CaptureMode.VIDEO || state.mode == CaptureMode.CINEMA)
+            if (pausable) Chip(if (state.paused) "Lanjut" else "Jeda", state.paused, viewModel::togglePause)
+            else GalleryThumbnail(state.lastMedia, onAlbum)
+        }
+        Box(Modifier.align(Alignment.Center)) {
+            Shutter(state, { viewModel.shutter() }, viewModel::quickTake, viewModel::endQuickTake)
+        }
         Box(Modifier.align(Alignment.CenterEnd)) {
             if (state.recording) {
                 Box(
@@ -310,7 +320,10 @@ private fun Deck(state: UiState, viewModel: CameraViewModel, onAlbum: () -> Unit
 }
 
 @Composable
-private fun Shutter(state: UiState, onClick: () -> Unit) {
+private fun Shutter(state: UiState, onClick: () -> Unit, onHold: () -> Boolean, onRelease: () -> Unit) {
+    val click by rememberUpdatedState(onClick)
+    val hold by rememberUpdatedState(onHold)
+    val release by rememberUpdatedState(onRelease)
     val size by animateDpAsState(if (state.recording) 30.dp else 60.dp, spring(0.78f, 420f), label = "shutter size")
     val corner by animateDpAsState(if (state.recording) 6.dp else 30.dp, spring(0.78f, 420f), label = "shutter corner")
     val color = when {
@@ -320,8 +333,26 @@ private fun Shutter(state: UiState, onClick: () -> Unit) {
     }
     val accent = LocalStyle.current.accent
     Box(
-        Modifier.size(72.dp).clip(CircleShape).border(3.dp, Palette.Text, CircleShape).clickable(onClick = onClick)
-            .semantics { contentDescription = "Rana" },
+        Modifier.size(72.dp).clip(CircleShape).border(3.dp, Palette.Text.copy(alpha = 0.85f), CircleShape)
+            .pointerInput(Unit) {
+                var held = false
+                detectTapGestures(
+                    onTap = { click() },
+                    onLongPress = { held = hold() },
+                    onPress = {
+                        tryAwaitRelease()
+                        if (held) release()
+                        held = false
+                    },
+                )
+            }
+            .semantics {
+                contentDescription = "Rana"
+                onClick {
+                    click()
+                    true
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(size).background(if (state.busy) color.copy(alpha = 0.4f) else color, RoundedCornerShape(corner)))

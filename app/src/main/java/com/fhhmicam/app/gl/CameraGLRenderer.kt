@@ -14,6 +14,8 @@ import android.util.Size
 import android.view.Surface
 import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.Look
+import com.fhhmicam.app.camera.PortraitLight
+import com.fhhmicam.app.camera.SubjectMask
 import com.fhhmicam.app.camera.Subject
 import com.fhhmicam.app.camera.findDocument
 import com.fhhmicam.app.sensors.CameraPath
@@ -28,7 +30,9 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 
 /** [x] and [y] are the focus point from the top left; [blur] is the sample spacing at [CameraGLRenderer]'s blur size. */
-data class Effect(val tiltShift: Boolean, val x: Float, val y: Float, val blur: Float, val smooth: Boolean)
+data class Effect(
+    val tiltShift: Boolean, val x: Float, val y: Float, val blur: Float, val smooth: Boolean, val light: PortraitLight,
+)
 
 /** Camera frames are copied into an FBO once, then drawn to screen, histogram and encoder. */
 class CameraGLRenderer : GLSurfaceView.Renderer {
@@ -57,6 +61,13 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     private var frame: Target? = null
     private var meter: Target? = null
     private lateinit var blur: ShaderProgram
+    private lateinit var premask: ShaderProgram
+    private lateinit var bokeh: ShaderProgram
+    private var maskTexture = 0
+    private var maskTarget: Target? = null
+    private var mask: FloatArray? = null
+    private var maskWidth = 0
+    private var maskHeight = 0
     private lateinit var compose: ShaderProgram
     private var effected: Target? = null
     private var blurA: Target? = null
@@ -136,6 +147,11 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         steady = ShaderProgram(Shaders.MESH_VERTEX, Shaders.EXTERNAL_COPY)
         blur = ShaderProgram(Shaders.VERTEX, Shaders.BLUR)
         compose = ShaderProgram(Shaders.VERTEX, Shaders.COMPOSE)
+        premask = ShaderProgram(Shaders.VERTEX, Shaders.PREMASK)
+        bokeh = ShaderProgram(Shaders.VERTEX, Shaders.BOKEH)
+        maskTexture = newTexture(GLES30.GL_TEXTURE_2D)
+        maskTarget = null
+        mask = null
         frame = null
         meter = null
         effected = null
@@ -204,8 +220,9 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
                     effected?.release()
                     effected = it
                 }
+            if (!current.tiltShift && (mask == null || frameCount % 3 == 0)) segment(current, target)
             // FBO rows run bottom up on screen, so the top-left based subject is flipped here.
-            render(current, target.texture, out, placed.x, 1 - placed.y)
+            render(current, target.texture, out, placed.x, 1 - placed.y, topFirst = false)
             out
         } ?: target
 
@@ -269,7 +286,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         val finished = effect?.let { current ->
             sized(delayedEffect).also {
                 delayedEffect = it
-                render(current, output.texture, it, placed.x, 1 - placed.y)
+                render(current, output.texture, it, placed.x, 1 - placed.y, topFirst = false)
             }
         } ?: output
         encode(out, finished, held.arrival)
@@ -294,7 +311,46 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         return Subject(step(from.x, to.x), step(from.y, to.y), step(from.width, to.width), step(from.height, to.height))
     }
 
-    private fun render(current: Effect, source: Int, out: Target, x: Float, y: Float) {
+    private fun segment(current: Effect, source: Target) {
+        val height = MASK_W * source.height / source.width
+        val small = maskTarget?.takeIf { it.height == height }
+            ?: Target(MASK_W, height).also {
+                maskTarget?.release()
+                maskTarget = it
+            }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, small.framebuffer)
+        GLES30.glViewport(0, 0, small.width, small.height)
+        drawGraded(source.texture, flipped(1f), source.width, source.height, overlays = false, color = ColorProfile.NATURAL, film = Look.NONE)
+        val buffer = ByteBuffer.allocateDirect(small.width * small.height * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, small.width, small.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
+        val pixels = IntArray(small.width * small.height) {
+            val r = buffer.get(it * 4).toInt() and 0xFF
+            val g = buffer.get(it * 4 + 1).toInt() and 0xFF
+            val b = buffer.get(it * 4 + 2).toInt() and 0xFF
+            (r shl 16) or (g shl 8) or b
+        }
+        upload(current, pixels, small.width, small.height, previous = mask.takeIf { maskHeight == small.height })
+    }
+
+    /** Finds the subject in [pixels] (top row first) and puts the mask on the GPU. */
+    private fun upload(current: Effect, pixels: IntArray, width: Int, height: Int, previous: FloatArray?) {
+        val prior = SubjectMask.prior(width, height, face.takeUnless { current.tiltShift }, current.x, current.y)
+        val found = SubjectMask.refine(pixels, width, height, prior)
+        // Blending with the last mask keeps the outline from shimmering.
+        if (previous != null) for (i in found.indices) found[i] = previous[i] + (found[i] - previous[i]) * 0.6f
+        mask = found
+        maskWidth = width
+        maskHeight = height
+        val bytes = ByteBuffer.allocateDirect(found.size)
+        found.forEach { bytes.put((it * 255).toInt().toByte()) }
+        bytes.position(0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexture)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, width, height, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, bytes)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+    }
+
+    private fun render(current: Effect, source: Int, out: Target, x: Float, y: Float, topFirst: Boolean) {
         val small = if (out.width < out.height) Size(BLUR_SHORT, BLUR_SHORT * out.height / out.width)
         else Size(BLUR_SHORT * out.width / out.height, BLUR_SHORT)
         fun sized(existing: Target?) = existing?.takeIf { it.width == small.width && it.height == small.height }
@@ -302,37 +358,48 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         val first = sized(blurA).also { blurA = it }
         val second = sized(blurB).also { blurB = it }
 
-        fun pass(input: Int, target: Target, dx: Float, dy: Float) {
+        fun pass(program: ShaderProgram, input: Int, target: Target, dx: Float, dy: Float) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.framebuffer)
             GLES30.glViewport(0, 0, target.width, target.height)
-            blur.use()
+            program.use()
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
-            GLES30.glUniformMatrix4fv(blur.uniform("uTexMatrix"), 1, false, identity, 0)
-            GLES30.glUniform2f(blur.uniform("uStep"), dx / target.width, dy / target.height)
-            blur.drawQuad()
+            GLES30.glUniformMatrix4fv(program.uniform("uTexMatrix"), 1, false, identity, 0)
+            GLES30.glUniform2f(program.uniform("uStep"), dx / target.width, dy / target.height)
+            program.drawQuad()
         }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTexture)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        pass(source, first, 0f, 0f)
-        repeat(2) {
-            pass(first.texture, second, current.blur, 0f)
-            pass(second.texture, first, 0f, current.blur)
-        }
+        premask.use()
+        GLES30.glUniform1i(premask.uniform("uMask"), 1)
+        GLES30.glUniform1i(premask.uniform("uBand"), if (current.tiltShift) 1 else 0)
+        GLES30.glUniform1i(premask.uniform("uTopFirst"), if (topFirst) 1 else 0)
+        pass(premask, source, first, 0f, 0f)
+        val radius = current.blur * BOKEH_PER_BLUR
+        pass(bokeh, first.texture, second, radius, radius)
+        // A narrow Gaussian over the disc hides the sample pattern.
+        pass(blur, second.texture, first, 1f, 0f)
+        pass(blur, first.texture, second, 0f, 1f)
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out.framebuffer)
         GLES30.glViewport(0, 0, out.width, out.height)
         compose.use()
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, first.texture)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, second.texture)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, source)
         GLES30.glUniform1i(compose.uniform("uTexture"), 0)
-        GLES30.glUniform1i(compose.uniform("uBlurred"), 1)
+        GLES30.glUniform1i(compose.uniform("uMask"), 1)
+        GLES30.glUniform1i(compose.uniform("uBlurred"), 2)
         GLES30.glUniformMatrix4fv(compose.uniform("uTexMatrix"), 1, false, identity, 0)
         GLES30.glUniform1i(compose.uniform("uBand"), if (current.tiltShift) 1 else 0)
+        GLES30.glUniform1i(compose.uniform("uTopFirst"), if (topFirst) 1 else 0)
         GLES30.glUniform1i(compose.uniform("uSmooth"), if (current.smooth) 1 else 0)
+        GLES30.glUniform1i(compose.uniform("uLight"), current.light.ordinal)
         GLES30.glUniform2f(compose.uniform("uCenter"), x, y)
         GLES30.glUniform2f(compose.uniform("uRadius"), placed.width / 2, placed.height / 2)
         GLES30.glUniform2f(compose.uniform("uTexel"), 1.5f / 720f, 1.5f / 720f * out.width / out.height)
+        GLES30.glUniform2f(compose.uniform("uMaskTexel"), 1f / maxOf(1, maskWidth), 1f / maxOf(1, maskHeight))
         compose.drawQuad()
     }
 
@@ -466,8 +533,15 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
             val input = newTexture(GLES30.GL_TEXTURE_2D)
             GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
             val effected = effect?.let { current ->
+                if (!current.tiltShift) {
+                    val small = Bitmap.createScaledBitmap(bitmap, MASK_W, MASK_W * bitmap.height / bitmap.width, true)
+                    val pixels = IntArray(small.width * small.height)
+                    small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+                    upload(current, pixels, small.width, small.height, previous = null)
+                }
                 // An uploaded bitmap keeps its top row at v = 0, so no flip here.
-                Target(bitmap.width, bitmap.height).also { render(current, input, it, placed.x, placed.y) }
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                Target(bitmap.width, bitmap.height).also { render(current, input, it, placed.x, placed.y, topFirst = true) }
             }
             output = read(effected?.texture ?: input, identity, bitmap.width, bitmap.height, profile, film)
             effected?.release()
@@ -543,7 +617,9 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         const val METER_W = 64
         const val METER_H = 48
         const val THUMB = 144
-        const val BLUR_SHORT = 270
+        const val BLUR_SHORT = 360
+        const val BOKEH_PER_BLUR = 4f
+        const val MASK_W = 96
         const val SCAN_W = 96
         const val SCAN_H = 128
 

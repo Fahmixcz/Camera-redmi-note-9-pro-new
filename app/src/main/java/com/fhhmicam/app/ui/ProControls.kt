@@ -1,5 +1,7 @@
 package com.fhhmicam.app.ui
 
+import com.fhhmicam.app.camera.PortraitLight
+import com.fhhmicam.app.camera.NightTime
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,7 +44,7 @@ private enum class Param(val label: String) { SHUTTER("SS"), ISO("ISO"), FOCUS("
 fun ModeControls(state: UiState, viewModel: CameraViewModel) {
     val controlled = listOf(
         CaptureMode.VIDEO, CaptureMode.TIMELAPSE, CaptureMode.PRO, CaptureMode.MACRO,
-        CaptureMode.PORTRAIT, CaptureMode.CINEMA, CaptureMode.DOCUMENT, CaptureMode.TREND,
+        CaptureMode.PORTRAIT, CaptureMode.CINEMA, CaptureMode.DOCUMENT, CaptureMode.TREND, CaptureMode.NIGHT,
     )
     if (state.mode !in controlled) return
     Column(
@@ -71,6 +73,13 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
                 }
                 if (state.mode == CaptureMode.PORTRAIT) {
                     ChipRow {
+                        PortraitLight.entries.forEach {
+                            Chip(it.label, it == state.prefs.portraitLight) {
+                                viewModel.setPrefs(state.prefs.copy(portraitLight = it))
+                            }
+                        }
+                    }
+                    ChipRow {
                         Chip("Percantik", state.prefs.beauty) {
                             viewModel.setPrefs(state.prefs.copy(beauty = !state.prefs.beauty))
                         }
@@ -80,6 +89,13 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
             CaptureMode.TREND -> ChipRow {
                 Look.trends.forEach {
                     Chip(it.label, it == state.prefs.trend) { viewModel.setPrefs(state.prefs.copy(trend = it)) }
+                }
+            }
+            CaptureMode.NIGHT -> ChipRow {
+                NightTime.entries.forEach {
+                    Chip("${it.label} · ${it.frames} frame", it == state.prefs.nightTime) {
+                        viewModel.setPrefs(state.prefs.copy(nightTime = it))
+                    }
                 }
             }
             CaptureMode.DOCUMENT -> ChipRow {

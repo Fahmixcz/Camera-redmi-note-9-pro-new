@@ -1,5 +1,7 @@
 package com.fhhmicam.app
 
+import com.fhhmicam.app.camera.alignment
+import com.fhhmicam.app.camera.PortraitLight
 import android.app.Application
 import android.content.ContentUris
 import android.content.Context
@@ -102,6 +104,7 @@ data class UiState(
     val message: String? = null,
     val shots: Int = 0,
     val readoutMs: Int? = null,
+    val paused: Boolean = false,
 ) {
     val lens get() = lenses.firstOrNull { it.kind == lensKind }
     val recording get() = recordingSeconds != null
@@ -124,7 +127,8 @@ data class UiState(
             if (!bokeh && !prefs.tiltShift) return null
             // Wider apertures spread the blur samples further apart.
             val blur = if (bokeh) 6f / sqrt(prefs.aperture) else 2.5f
-            return Effect(!bokeh, x, y, blur, smooth = mode == CaptureMode.PORTRAIT && prefs.beauty)
+            val light = if (mode == CaptureMode.PORTRAIT) prefs.portraitLight else PortraitLight.NATURAL
+            return Effect(!bokeh, x, y, blur, smooth = mode == CaptureMode.PORTRAIT && prefs.beauty, light)
         }
     val look
         get() = when (mode) {
@@ -135,7 +139,7 @@ data class UiState(
 
     /** The gyro stabiliser covers the back camera; the front one keeps the driver's video EIS. */
     val softStabilized
-        get() = prefs.stabilize && lens?.isFront == false && (mode.video || mode == CaptureMode.PHOTO && prefs.live)
+        get() = prefs.stabilize && lens?.isFront == false && (mode.video || mode == CaptureMode.PHOTO && (prefs.live || recording))
 
     val manualFocusActive get() = manual.focusDiopters != null && (mode == CaptureMode.PRO || mode == CaptureMode.MACRO)
 
@@ -403,6 +407,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun syncLive(s: UiState, preview: Size) {
+        // A QuickTake holds the only encoder surface.
+        if (recorder != null) return
         val lens = s.lens ?: return
         val wanted = LiveConfig(preview, lens.id, lens.isFront && !s.prefs.mirrorFront)
             .takeIf { s.prefs.live && s.mode == CaptureMode.PHOTO }
@@ -486,6 +492,28 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Holding the shutter in FOTO records until it is let go, as on the iPhone. */
+    fun quickTake(): Boolean {
+        val s = state.value
+        if (s.mode != CaptureMode.PHOTO || s.busy || s.recording || s.countdown > 0) return false
+        stopLive()
+        startRecording()
+        sync()
+        return recorder != null
+    }
+
+    fun endQuickTake() {
+        stopRecording()
+        sync()
+    }
+
+    fun togglePause() {
+        val engine = recorder ?: return
+        val paused = !state.value.paused
+        engine.setPaused(paused)
+        state.update { it.copy(paused = paused) }
+    }
+
     private fun takePhoto(kind: CaptureMode) {
         val s = state.value
         val lens = s.lens ?: return
@@ -495,17 +523,18 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val stacking = kind == CaptureMode.NIGHT || kind == CaptureMode.TRAILS
             var stack: Bitmap? = null
             var first: ByteArray? = null
-            for (frame in 1..kind.frames) {
-                if (kind.frames > 1) {
-                    report("${kind.label} $frame/${kind.frames}" + if (stacking) ", tahan perangkat" else "")
-                    state.update { it.copy(progress = frame.toFloat() / kind.frames) }
+            val frames = if (kind == CaptureMode.NIGHT) s.prefs.nightTime.frames else kind.frames
+            for (frame in 1..frames) {
+                if (frames > 1) {
+                    report("${kind.label} $frame/$frames" + if (stacking) ", tahan perangkat" else "")
+                    state.update { it.copy(progress = frame.toFloat() / frames) }
                 }
                 if (frame == 1 || !stacking) click()
                 state.update { it.copy(shots = it.shots + 1) }
                 val clip = live?.takeIf { kind == CaptureMode.PHOTO && s.prefs.format != OutputFormat.RAW }
                 val shutterUs = System.nanoTime() / 1000
                 val hint = videoHint(lens)
-                val capture = capture(if (kind.frames > 1) OutputFormat.JPG else s.prefs.format, rotation)
+                val capture = capture(if (frames > 1) OutputFormat.JPG else s.prefs.format, rotation)
                 if (capture == null) {
                     report("Pengambilan gagal")
                     break
@@ -518,7 +547,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             stack = blend(stack, jpeg, frame, kind)
                             null
                         } else {
-                            save(s, lens, capture, rotation, kind.frames > 1, clip != null)
+                            save(s, lens, capture, rotation, frames > 1, clip != null)
                         }
                     }
                 }
@@ -616,9 +645,27 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             if (mode == CaptureMode.TRAILS) xfermode = PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
             else alpha = 255 / frame
         }
-        Canvas(stack).drawBitmap(next, 0f, 0f, paint)
+        var dx = 0f
+        var dy = 0f
+        if (mode == CaptureMode.NIGHT) {
+            // Handheld frames drift; lining them up keeps the average from turning soft.
+            val width = 192
+            val height = width * stack.height / stack.width
+            val shift = alignment(luma(stack, width, height), luma(next, width, height), width, height, 8)
+            dx = shift.first * stack.width / width.toFloat()
+            dy = shift.second * stack.height / height.toFloat()
+        }
+        Canvas(stack).drawBitmap(next, dx, dy, paint)
         next.recycle()
         return stack
+    }
+
+    private fun luma(bitmap: Bitmap, width: Int, height: Int): IntArray {
+        val small = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        val pixels = IntArray(width * height)
+        small.getPixels(pixels, 0, width, 0, 0, width, height)
+        if (small !== bitmap) small.recycle()
+        return IntArray(pixels.size) { Color.red(pixels[it]) * 54 + Color.green(pixels[it]) * 183 + Color.blue(pixels[it]) * 19 shr 8 }
     }
 
     private fun save(s: UiState, lens: Lens, capture: StillCapture, rotation: Int, series: Boolean, motion: Boolean): Uri? {
@@ -787,6 +834,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             recordingClock = viewModelScope.launch {
                 while (true) {
                     delay(1000)
+                    if (state.value.paused) continue
                     state.update { it.copy(recordingSeconds = it.recordingSeconds?.plus(1)) }
                     val limit = s.prefs.videoLimitSeconds
                     if (s.mode == CaptureMode.VIDEO && limit > 0 && (state.value.recordingSeconds ?: 0) >= limit) stopRecording()
@@ -802,7 +850,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         renderer.stopEncoding()
         val uri = engine.stop()
         if (uri == null) report("Rekaman tidak menghasilkan gambar")
-        state.update { it.copy(recordingSeconds = null, lastMedia = uri ?: it.lastMedia) }
+        state.update { it.copy(recordingSeconds = null, paused = false, lastMedia = uri ?: it.lastMedia) }
     }
 
     fun refreshLatest() {

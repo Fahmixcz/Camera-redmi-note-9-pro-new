@@ -174,7 +174,7 @@ fun IconChip(icon: Int, description: String, active: Boolean, onClick: () -> Uni
     ) {
         Image(
             painterResource(icon), null, Modifier.size(size / 2),
-            colorFilter = ColorFilter.tint(if (active) LocalStyle.current.accent else Palette.Text),
+            colorFilter = ColorFilter.tint(if (active) LocalStyle.current.accent else LocalTone.current.text),
         )
     }
 }
@@ -244,9 +244,9 @@ fun GalleryThumbnail(media: Uri?, onOpen: () -> Unit) {
     Box(
         Modifier
             .size(48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(CircleShape)
             .background(Palette.Surface)
-            .border(1.dp, Palette.Border, RoundedCornerShape(12.dp))
+            .border(1.dp, Palette.Border, CircleShape)
             .clickable(onClick = onOpen)
             .semantics { contentDescription = "Open last capture" },
         contentAlignment = Alignment.Center,

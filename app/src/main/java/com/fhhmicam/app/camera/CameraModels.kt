@@ -91,6 +91,18 @@ enum class Look(
 /** How much the camera's own image processor may smooth and sharpen. */
 enum class Processing(val label: String) { NATURAL("Natural"), CLEAN("Bersih"), SHARP("Tajam") }
 
+/** Ordinals are read by the compose shader. */
+enum class PortraitLight(val label: String) {
+    NATURAL("Alami"),
+    STUDIO("Studio"),
+    CONTOUR("Kontur"),
+    STAGE("Panggung"),
+    STAGE_MONO("Panggung Mono"),
+    HIGH_KEY("High-Key Mono"),
+}
+
+enum class NightTime(val label: String, val frames: Int) { AUTO("Auto", 6), LONG("Lama", 12), MAX("Maks", 20) }
+
 enum class LensKind(val label: String) { ULTRAWIDE("0.6x"), MAIN("1x"), MACRO("Macro"), FRONT("Front") }
 
 class Lens(
