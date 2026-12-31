@@ -70,7 +70,7 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
                 onPrefs(prefs.copy(bitrateMbps = BITRATES.next(prefs.bitrateMbps)))
             }
             Toggle("Codec H.265 (HEVC)", prefs.hevc) { onPrefs(prefs.copy(hevc = it)) }
-            Toggle("Stabilisasi bawaan", prefs.stabilize) { onPrefs(prefs.copy(stabilize = it)) }
+            Toggle("Stabilisasi video & Live", prefs.stabilize) { onPrefs(prefs.copy(stabilize = it)) }
         }
         Section("Kontrol") {
             Choice("Fungsi tombol Volume", prefs.volumeKey.label) {

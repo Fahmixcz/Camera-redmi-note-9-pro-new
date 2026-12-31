@@ -71,7 +71,7 @@ fun Tool.availableIn(mode: CaptureMode) = when (this) {
     Tool.FULL_RES -> mode == CaptureMode.PHOTO || mode == CaptureMode.PRO
     Tool.TIMER -> !mode.video
     Tool.ASPECT -> !mode.video && mode != CaptureMode.SQUARE
-    Tool.STABILIZE -> mode.video
+    Tool.STABILIZE -> mode.video || mode == CaptureMode.PHOTO
     else -> true
 }
 

@@ -58,7 +58,7 @@ data class Prefs(
     val videoSpec: VideoSpec = VideoSpec.FHD30,
     val bitrateMbps: Int = 30,
     val hevc: Boolean = false,
-    val stabilize: Boolean = false,
+    val stabilize: Boolean = true,
     val videoLimitSeconds: Int = 0,
     val live: Boolean = true,
     val tools: Set<Tool> = setOf(Tool.FLASH, Tool.LIVE),
@@ -94,7 +94,7 @@ private val MIRROR = booleanPreferencesKey("mirror_front")
 private val VIDEO_SPEC = stringPreferencesKey("video_spec")
 private val BITRATE = intPreferencesKey("bitrate")
 private val HEVC = booleanPreferencesKey("hevc")
-private val STABILIZE = booleanPreferencesKey("stabilize")
+private val STABILIZE = booleanPreferencesKey("gyro_stabilize")
 private val LIVE = booleanPreferencesKey("live_photo")
 private val TOOLS = stringSetPreferencesKey("pinned_tools")
 private val VIDEO_LIMIT = intPreferencesKey("video_limit")

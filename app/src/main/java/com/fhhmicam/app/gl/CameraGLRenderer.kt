@@ -15,6 +15,7 @@ import android.view.Surface
 import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.Subject
 import com.fhhmicam.app.camera.findDocument
+import com.fhhmicam.app.sensors.Stabilizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -38,6 +39,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     @Volatile var effect: Effect? = null
     @Volatile var face: Subject? = null
     @Volatile var scanning = false
+    @Volatile var stabilizer: Stabilizer? = null
     val histogram = MutableStateFlow(FloatArray(BINS))
     val document = MutableStateFlow<FloatArray?>(null)
     val thumbnails = MutableStateFlow(emptyList<Bitmap>())
@@ -59,6 +61,7 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
     private var viewWidth = 1
     private var viewHeight = 1
     private val stMatrix = FloatArray(16)
+    private val copyMatrix = FloatArray(16)
     private val identity = FloatArray(16).also { Matrix.setIdentityM(it, 0) }
     private var frameCount = 0
     private var latest: Target? = null
@@ -157,7 +160,12 @@ class CameraGLRenderer : GLSurfaceView.Renderer {
         copy.use()
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, externalTexture)
-        GLES30.glUniformMatrix4fv(copy.uniform("uTexMatrix"), 1, false, stMatrix, 0)
+        val matrix = stabilizer?.let {
+            val warp = it.warp(source.timestamp, size.width.toFloat() / size.height)
+            Matrix.multiplyMM(copyMatrix, 0, stMatrix, 0, warp, 0)
+            copyMatrix
+        } ?: stMatrix
+        GLES30.glUniformMatrix4fv(copy.uniform("uTexMatrix"), 1, false, matrix, 0)
         copy.drawQuad()
 
         val shown = effect?.let { current ->

@@ -51,6 +51,7 @@ import com.fhhmicam.app.camera.pixels
 import com.fhhmicam.app.gl.CameraGLRenderer
 import com.fhhmicam.app.gl.Effect
 import com.fhhmicam.app.sensors.OrientationMonitor
+import com.fhhmicam.app.sensors.Stabilizer
 import com.fhhmicam.app.ui.Prefs
 import com.fhhmicam.app.ui.SettingsStore
 import com.fhhmicam.app.ui.next
@@ -122,6 +123,10 @@ data class UiState(
             val blur = if (bokeh) 6f / sqrt(prefs.aperture) else 2.5f
             return Effect(!bokeh, x, y, blur, smooth = mode == CaptureMode.PORTRAIT && prefs.beauty)
         }
+    /** The gyro stabiliser covers the back camera; the front one keeps the driver's video EIS. */
+    val softStabilized
+        get() = prefs.stabilize && lens?.isFront == false && (mode.video || mode == CaptureMode.PHOTO && prefs.live)
+
     val manualFocusActive get() = manual.focusDiopters != null && (mode == CaptureMode.PRO || mode == CaptureMode.MACRO)
 
     val params: CaptureParams
@@ -133,7 +138,7 @@ data class UiState(
             }
             return CaptureParams(
                 effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint, exposureLocked,
-                prefs.antibanding, prefs.jpegQuality, prefs.stabilize,
+                prefs.antibanding, prefs.jpegQuality, prefs.stabilize && !softStabilized,
                 detectFaces = mode == CaptureMode.PORTRAIT || mode == CaptureMode.CINEMA,
             )
         }
@@ -153,6 +158,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     val renderer = CameraGLRenderer()
     private val orientation = OrientationMonitor(application.getSystemService(SensorManager::class.java))
+    private val stabilizer = Stabilizer(application.getSystemService(SensorManager::class.java))
     val tilt = orientation.tilt.asStateFlow()
     private val manager = application.getSystemService(CameraManager::class.java)
     private val controller = Camera2Controller(manager, ::report) { renderer.face = it }
@@ -194,6 +200,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pause() {
         orientation.stop()
+        stabilizer.stop()
         countdown?.cancel()
         state.update { it.copy(countdown = 0) }
         stopRecording()
@@ -354,6 +361,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         renderer.scanning = s.mode == CaptureMode.DOCUMENT
         if (!renderer.scanning) renderer.document.value = null
         renderer.peaking = s.prefs.peaking || s.manualFocusActive || s.mode == CaptureMode.MACRO
+        val lens = s.lens
+        renderer.stabilizer = if (s.softStabilized && lens != null) {
+            stabilizer.apply { start(lens.characteristics, s.zoom) }
+        } else {
+            stabilizer.stop()
+            null
+        }
         renderer.requestRender()
         val surface = surface ?: return
         val config = sessionConfig(s) ?: return
