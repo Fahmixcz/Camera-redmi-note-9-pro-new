@@ -25,20 +25,18 @@ class VideoRecorderEngine(private val context: Context) {
     private var muxing = false
     private var sawKeyFrame = false
     private var pausedAtUs = 0L
-    private var skippedUs = 0L
-    private var resumed = false
+    private val pauses = mutableListOf<Pair<Long, Long>>()
+    private val early = mutableListOf<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
     private val lastUs = longArrayOf(Long.MIN_VALUE, Long.MIN_VALUE)
 
     /** Paused time is cut out of the file by shifting every later timestamp back. */
     fun setPaused(paused: Boolean) = synchronized<Unit>(lock) {
         val now = System.nanoTime() / 1000
         if (paused) {
-            pausedAtUs = now
+            if (pausedAtUs == 0L) pausedAtUs = now
         } else if (pausedAtUs != 0L) {
-            skippedUs += now - pausedAtUs
+            pauses += pausedAtUs to now
             pausedAtUs = 0
-            resumed = true
-            encoder.requestKeyFrame()
         }
     }
 
@@ -69,24 +67,40 @@ class VideoRecorderEngine(private val context: Context) {
         if (videoTrack >= 0 && (!encoder.hasAudio || audioTrack >= 0)) {
             muxer.start()
             muxing = true
+            early.forEach { (data, info) -> append(false, data, info) }
+            early.clear()
             // Frames encoded before the muxer started are gone; begin the file on a fresh keyframe.
             encoder.requestKeyFrame()
         }
     }
 
     private fun write(isVideo: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) = synchronized<Unit>(lock) {
-        if (isVideo && info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0 && muxing) sawKeyFrame = true
-        if (!muxing || !sawKeyFrame || pausedAtUs != 0L) return@synchronized
-        // The picture restarts on a keyframe, or it would refer to frames that were never written.
-        if (isVideo && resumed) {
-            if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME == 0) return@synchronized
-            resumed = false
+        if (!muxing) {
+            // Video is held back for stabilisation, so the sound from before the muxer can start is kept for it.
+            if (!isVideo) early += copy(data, info)
+            return@synchronized
         }
-        info.presentationTimeUs -= skippedUs
+        if (isVideo && info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) sawKeyFrame = true
+        if (!isVideo || sawKeyFrame) append(isVideo, data, info)
+    }
+
+    private fun append(isVideo: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) {
+        val time = info.presentationTimeUs
+        // The microphone keeps running through a pause; the renderer sends no picture for one.
+        if (!isVideo && (pausedAtUs in 1..time || pauses.any { time in it.first..it.second })) return
+        info.presentationTimeUs = time - pauses.sumOf { (from, to) -> if (from < time) to - from else 0L }
         val track = if (isVideo) 0 else 1
-        if (info.presentationTimeUs <= lastUs[track]) return@synchronized
+        if (info.presentationTimeUs <= lastUs[track]) return
         lastUs[track] = info.presentationTimeUs
         muxer.writeSampleData(if (isVideo) videoTrack else audioTrack, data, info)
+    }
+
+    private fun copy(data: ByteBuffer, info: MediaCodec.BufferInfo): Pair<ByteBuffer, MediaCodec.BufferInfo> {
+        val bytes = ByteBuffer.allocate(info.size)
+        data.position(info.offset)
+        data.limit(info.offset + info.size)
+        bytes.put(data).flip()
+        return bytes to MediaCodec.BufferInfo().apply { set(0, info.size, info.presentationTimeUs, info.flags) }
     }
 
     /** The caller must have stopped rendering into the input surface. Returns null if nothing was saved. */

@@ -376,6 +376,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         renderer.look = s.look
         renderer.zebra = s.prefs.zebra.threshold
         renderer.falseColor = s.prefs.falseColor
+        renderer.metering = s.prefs.histogram || s.mode == CaptureMode.PRO
         renderer.effect = s.effect
         if (!s.params.detectFaces) renderer.face = null
         renderer.scanning = s.mode == CaptureMode.DOCUMENT
@@ -438,7 +439,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     /** Waits for the second half of the clip, then turns the saved JPEG into a motion photo. */
     private fun attachClip(engine: LivePhotoEngine, photo: Uri, shutterUs: Long, hint: Int) {
         viewModelScope.launch {
-            delay(((shutterUs + LIVE_HALF_US - System.nanoTime() / 1000) / 1000 + 700).coerceAtLeast(0))
+            // Stabilised frames reach the encoder late by the time they were held back.
+            val heldMs = (renderer.stabilizer?.delayNs ?: 0) / 1_000_000
+            delay(((shutterUs + LIVE_HALF_US - System.nanoTime() / 1000) / 1000 + 700 + heldMs).coerceAtLeast(0))
             withContext(Dispatchers.IO) {
                 val clip = File.createTempFile("live", ".mp4", context.cacheDir)
                 runCatching {
@@ -506,6 +509,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val engine = recorder ?: return
         val paused = !state.value.paused
         engine.setPaused(paused)
+        renderer.paused = paused
         state.update { it.copy(paused = paused) }
     }
 
@@ -841,6 +845,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val engine = recorder ?: return
         recorder = null
         recordingClock?.cancel()
+        // The sound ends here, while the frames still held for stabilisation are being encoded.
+        engine.setPaused(true)
         renderer.stopEncoding()
         val uri = engine.stop()
         if (uri == null) report("Rekaman tidak menghasilkan gambar")

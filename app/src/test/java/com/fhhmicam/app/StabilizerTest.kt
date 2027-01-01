@@ -39,17 +39,41 @@ class StabilizerTest {
         assertTrue(spread(0, CameraPath.COLUMNS) < plain - 0.01f)
     }
 
-    @Test
-    fun lookAheadLeavesASteadyPanAloneAndCancelsShake() {
-        val pan = CameraPath()
-        for (i in 0..200) pan.add(i * 5_000_000L, 0f, 0.2f, 0f)
-        val panned = pan.lookAhead(500_000_000, 0, 300_000_000, 0.75f, 4f / 3, level, false)
-        assertEquals(0.5f, sample(panned).first, 2e-3f)
+    private fun CameraPath.lookAhead(timeNs: Long) = lookAhead(timeNs, 0, 0.75f, 4f / 3, level, false)
 
-        val shake = CameraPath()
-        for (i in 0..200) shake.add(i * 5_000_000L, 0f, if (i / 10 % 2 == 0) 0.4f else -0.4f, 0f)
-        val held = shake.lookAhead(550_000_000, 0, 300_000_000, 0.75f, 4f / 3, level, false)
-        assertTrue(kotlin.math.abs(sample(held).first - 0.5f) > 0.005f)
+    @Test
+    fun lookAheadLeavesASteadyPanAloneEvenWhereTheFootageEnds() {
+        val pan = CameraPath()
+        for (i in 0..400) pan.add(i * 5_000_000L, 0f, 0.2f, 0f)
+        for (timeNs in longArrayOf(1_000_000_000, 2_000_000_000)) {
+            assertEquals(0.5f, sample(pan.lookAhead(timeNs)).first, 2e-3f)
+        }
+    }
+
+    @Test
+    fun lookAheadCancelsAWalkingSway() {
+        val path = CameraPath()
+        // One degree of sway each way, twice a second.
+        val rate = { i: Int -> 0.0175 * 4 * Math.PI * kotlin.math.cos(4 * Math.PI * i / 200) }
+        for (i in 0..800) path.add(i * 5_000_000L, 0f, rate(i).toFloat(), 0f)
+        // At the peak the crop has to move by the whole sway to hold the view still.
+        val swayAt = 2_125_000_000L
+        assertEquals(0.75f * 4f / 3 * 0.0175f, sample(path.lookAhead(swayAt)).first - 0.5f, 2e-3f)
+    }
+
+    @Test
+    fun theViewfinderStaysNearTheRealViewWhenAPanStops() {
+        val path = CameraPath()
+        var farthest = 0f
+        for (i in 0..900) {
+            val rate = if (i in 200..600) 0.7f else 0f
+            path.add(i * 5_000_000L, 0f, rate, 0f)
+            if (i % 6 == 0) {
+                val u = sample(path.warp(i * 5_000_000L)).first
+                if (i > 600) farthest = maxOf(farthest, 0.5f - u)
+            }
+        }
+        assertTrue(farthest < 0.3f * level.margin + 1e-3f)
     }
 
     @Test

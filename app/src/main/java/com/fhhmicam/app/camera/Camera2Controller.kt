@@ -244,9 +244,15 @@ class Camera2Controller(
         if (supported?.contains(antibanding) == true) {
             builder.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, antibanding)
         }
-        if (video && params.stabilize) {
-            builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-        }
+        // Set to off explicitly: a HAL default that stabilises would fight the gyro stabiliser.
+        builder.set(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            if (video && params.stabilize) {
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            } else {
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            },
+        )
         process(builder, lens, still)
         if (lens.hasFlash && params.flash == FlashMode.TORCH) {
             builder.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_TORCH)

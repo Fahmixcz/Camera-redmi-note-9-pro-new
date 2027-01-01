@@ -22,24 +22,43 @@ void main() {
 }
 """
 
-    const val COPY = """#version 300 es
+    const val EXTERNAL_COPY = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
 precision mediump float;
-uniform sampler2D uTexture;
-in vec2 vUv;
+uniform samplerExternalOES uTexture;
+in highp vec2 vUv;
 out vec4 color;
 void main() {
     color = texture(uTexture, vUv);
 }
 """
 
-    const val EXTERNAL_COPY = """#version 300 es
+    /** One plane of a camera frame as YUV: luma for [uPlane] 0, otherwise the two chroma channels. */
+    const val EXTERNAL_PLANE = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision mediump float;
 uniform samplerExternalOES uTexture;
-in vec2 vUv;
+uniform int uPlane;
+in highp vec2 vUv;
 out vec4 color;
 void main() {
-    color = texture(uTexture, vUv);
+    vec3 c = texture(uTexture, vUv).rgb;
+    float y = dot(c, vec3(0.299, 0.587, 0.114));
+    vec2 chroma = vec2(c.b - y, c.r - y) * vec2(0.564, 0.713) + 128.0 / 255.0;
+    color = uPlane == 0 ? vec4(y) : vec4(chroma, 0.0, 1.0);
+}
+"""
+
+    const val YUV = """#version 300 es
+precision mediump float;
+uniform sampler2D uTexture;
+uniform sampler2D uChroma;
+in highp vec2 vUv;
+out vec4 color;
+void main() {
+    float y = texture(uTexture, vUv).r;
+    vec2 c = texture(uChroma, vUv).rg - 128.0 / 255.0;
+    color = vec4(y + 1.402 * c.y, y - 0.344 * c.x - 0.714 * c.y, y + 1.772 * c.x, 1.0);
 }
 """
 
@@ -47,7 +66,7 @@ void main() {
 precision mediump float;
 uniform sampler2D uTexture;
 uniform vec2 uStep;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 color;
 void main() {
     vec4 sum = texture(uTexture, vUv) * 0.227;
@@ -66,7 +85,7 @@ uniform sampler2D uTexture;
 uniform sampler2D uMask;
 uniform bool uBand;
 uniform bool uTopFirst;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 color;
 void main() {
     float subject = uBand ? 0.0 : texture(uMask, vec2(vUv.x, uTopFirst ? vUv.y : 1.0 - vUv.y)).r;
@@ -80,7 +99,7 @@ void main() {
 precision mediump float;
 uniform sampler2D uTexture;
 uniform vec2 uStep;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 color;
 void main() {
     vec4 sum = vec4(0.0);
@@ -107,7 +126,7 @@ uniform vec2 uCenter;
 uniform vec2 uRadius;
 uniform vec2 uTexel;
 uniform vec2 uMaskTexel;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 color;
 
 bool skin(vec3 c) {
@@ -188,7 +207,7 @@ uniform vec4 uTone;
 // Grain, vignette, highlight shoulder, clarity.
 uniform vec4 uOptics;
 uniform vec2 uGrain;
-in vec2 vUv;
+in highp vec2 vUv;
 out vec4 color;
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }

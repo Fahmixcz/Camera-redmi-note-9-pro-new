@@ -78,6 +78,6 @@ class LivePhotoEngine(width: Int, height: Int, withAudio: Boolean) {
     fun release() = encoder.stop()
 
     private companion object {
-        const val KEEP_US = 2 * LIVE_HALF_US + 2_000_000
+        const val KEEP_US = 2 * LIVE_HALF_US + 3_000_000
     }
 }
