@@ -1,5 +1,6 @@
 package com.fhhmicam.app.ui
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.core.animateDpAsState
@@ -61,7 +62,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-private val MODE_WIDTH = 104.dp
+private val MODE_WIDTH = 80.dp
 private val ZOOM_SLOT = 38.dp
 
 private enum class Sheet { NONE, CONTROLS, MORE }
@@ -123,9 +124,20 @@ fun CameraHud(state: UiState, viewModel: CameraViewModel, onSettings: () -> Unit
                     },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Deck(state, viewModel, onAlbum)
-                Box(Modifier.padding(horizontal = 16.dp).glass(CircleShape)) {
-                    ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
+                Deck(state, viewModel)
+                // The iPhone clears this row while recording; the space stays so the shutter does not move.
+                if (state.recording) Spacer(Modifier.height(48.dp)) else Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GalleryThumbnail(state.lastMedia, onAlbum)
+                    Box(Modifier.weight(1f).glass(CircleShape).padding(4.dp)) {
+                        ModeBar(state.mode, viewModel::setMode, viewModel::stepMode) { toggle(Sheet.MORE) }
+                    }
+                    IconChip(R.drawable.ic_flip, "Flip", state.lensKind == LensKind.FRONT, {
+                        viewModel.selectLens(if (state.lensKind == LensKind.FRONT) LensKind.MAIN else LensKind.FRONT)
+                    }, size = 48.dp)
                 }
             }
         }
@@ -278,7 +290,9 @@ private fun ModeBar(mode: CaptureMode, onMode: (CaptureMode) -> Unit, onStep: (I
         LazyRow(state = list, userScrollEnabled = false, contentPadding = PaddingValues(horizontal = (maxWidth - MODE_WIDTH) / 2)) {
             items(modes) {
                 Box(
-                    Modifier.width(MODE_WIDTH).height(40.dp).clickable { if (it == null) onMore() else onMode(it) },
+                    Modifier.width(MODE_WIDTH).height(40.dp).clip(CircleShape)
+                        .background(if (it == mode) Palette.Text.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { if (it == null) onMore() else onMode(it) },
                     contentAlignment = Alignment.Center,
                 ) {
                     val selected = it == mode
@@ -293,28 +307,22 @@ private fun ModeBar(mode: CaptureMode, onMode: (CaptureMode) -> Unit, onStep: (I
 }
 
 @Composable
-private fun Deck(state: UiState, viewModel: CameraViewModel, onAlbum: () -> Unit) {
+private fun Deck(state: UiState, viewModel: CameraViewModel) {
     Box(Modifier.fillMaxWidth().height(80.dp).padding(horizontal = 32.dp)) {
-        Box(Modifier.align(Alignment.CenterStart)) {
-            val pausable = state.recording && (state.mode == CaptureMode.VIDEO || state.mode == CaptureMode.CINEMA)
-            if (pausable) Chip(if (state.paused) "Lanjut" else "Jeda", state.paused, viewModel::togglePause)
-            else GalleryThumbnail(state.lastMedia, onAlbum)
+        if (state.recording && (state.mode == CaptureMode.VIDEO || state.mode == CaptureMode.CINEMA)) {
+            Box(Modifier.align(Alignment.CenterStart)) {
+                Chip(if (state.paused) "Lanjut" else "Jeda", state.paused, viewModel::togglePause)
+            }
         }
         Box(Modifier.align(Alignment.Center)) {
             Shutter(state, { viewModel.shutter() }, viewModel::quickTake, viewModel::endQuickTake)
         }
-        Box(Modifier.align(Alignment.CenterEnd)) {
-            if (state.recording) {
-                Box(
-                    Modifier.size(48.dp).border(2.dp, Palette.Text, CircleShape).padding(5.dp).clip(CircleShape)
-                        .background(Palette.Text).clickable(onClick = viewModel::snapshot)
-                        .semantics { contentDescription = "Foto saat merekam" },
-                )
-            } else {
-                IconChip(R.drawable.ic_flip, "Flip", state.lensKind == LensKind.FRONT, {
-                    viewModel.selectLens(if (state.lensKind == LensKind.FRONT) LensKind.MAIN else LensKind.FRONT)
-                }, size = 48.dp)
-            }
+        if (state.recording) {
+            Box(
+                Modifier.align(Alignment.CenterEnd).size(48.dp).border(2.dp, Palette.Text, CircleShape).padding(5.dp)
+                    .clip(CircleShape).background(Palette.Text).clickable(onClick = viewModel::snapshot)
+                    .semantics { contentDescription = "Foto saat merekam" },
+            )
         }
     }
 }

@@ -74,7 +74,6 @@ enum class Look(
     val clarity: Float = 0f,
 ) {
     NONE("Asli"),
-    LENS("Lensa jernih", 0.008f, 1.04f, 0.12f, 0f, 0.007f, 0.1f, 0.6f, clarity = 0.3f),
     DIGICAM("Digicam 2000", -0.02f, 1.15f, 0.3f, 0f, 0.035f, 0.1f, 0f, dated = true, clarity = 0.35f),
     FILM("Film 400", 0.04f, 0.92f, 0.15f, 0.045f, 0.07f, 0.2f, 0.8f),
     DISPOSABLE("Sekali Pakai", 0.06f, 1.05f, 0.25f, 0.03f, 0.09f, 0.42f, 0.4f, dated = true),
@@ -89,8 +88,6 @@ enum class Look(
 }
 
 /** How much the camera's own image processor may smooth and sharpen. */
-enum class Processing(val label: String) { NATURAL("Natural"), CLEAN("Bersih"), SHARP("Tajam") }
-
 /** Ordinals are read by the compose shader. */
 enum class PortraitLight(val label: String) {
     NATURAL("Alami"),
@@ -170,7 +167,6 @@ data class CaptureParams(
     val jpegQuality: Int = 98,
     val stabilize: Boolean = false,
     val detectFaces: Boolean = false,
-    val processing: Processing = Processing.NATURAL,
 )
 
 /** A face in upright viewfinder coordinates, 0..1 from the top left. */

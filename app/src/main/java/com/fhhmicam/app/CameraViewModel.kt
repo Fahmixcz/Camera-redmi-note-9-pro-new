@@ -131,11 +131,7 @@ data class UiState(
             return Effect(!bokeh, x, y, blur, smooth = mode == CaptureMode.PORTRAIT && prefs.beauty, light)
         }
     val look
-        get() = when (mode) {
-            CaptureMode.TREND -> prefs.trend
-            CaptureMode.DOCUMENT, CaptureMode.PRO -> Look.NONE
-            else -> if (prefs.lensLook) Look.LENS else Look.NONE
-        }
+        get() = if (mode == CaptureMode.TREND) prefs.trend else Look.NONE
 
     /** The gyro stabiliser covers the back camera; the front one keeps the driver's video EIS. */
     val softStabilized
@@ -154,7 +150,6 @@ data class UiState(
                 effective, flash, hdr && mode == CaptureMode.PHOTO, zoom, focusPoint, exposureLocked,
                 prefs.antibanding, prefs.jpegQuality, prefs.stabilize && !softStabilized,
                 detectFaces = mode == CaptureMode.PORTRAIT || mode == CaptureMode.CINEMA,
-                processing = prefs.processing,
             )
         }
 }
@@ -675,8 +670,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             if (raw != null) latest = saver.saveDng(name, lens.characteristics, capture.result, raw, rotation)
         }
         capture.jpeg?.let {
-            // Re-rendering every frame of a burst would stall the series.
-            val edited = if (series) process(it, s.copy(prefs = s.prefs.copy(lensLook = false))) else process(it, s)
+            val edited = process(it, s)
             latest = saveJpeg(if (motion) "${name}MP" else name, edited ?: it, it)
         }
         if (!series && s.prefs.format != OutputFormat.JPG && capture.raw == null) {

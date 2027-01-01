@@ -1,5 +1,6 @@
 package com.fhhmicam.app.camera
 
+import kotlin.math.abs
 import android.annotation.SuppressLint
 import android.graphics.ImageFormat
 import android.graphics.Rect
@@ -85,7 +86,8 @@ class Camera2Controller(
         this.preview = surface
         this.params = params
         video = still == null
-        fps = lens.fpsRanges.filter { it.upper == targetFps }.maxByOrNull { it.lower }
+        // Photo modes may slow down in dim light; a pinned 30 fps caps the shutter and forces the ISO up.
+        fps = lens.fpsRanges.filter { it.upper == targetFps }.maxByOrNull { if (video) it.lower else -abs(it.lower - DIM_LIGHT_FPS) }
             ?: lens.fpsRanges.filter { it.upper <= targetFps }.maxByOrNull { it.upper * 1000 + it.lower }
             ?: Range(30, 30)
         if (fps.upper < targetFps) onError("${targetFps}fps not offered by this lens, using ${fps.upper}")
@@ -326,33 +328,24 @@ class Camera2Controller(
         }
     }
 
-    /** Heavy noise reduction smears texture into the "AI" look, so NATURAL asks for as little as the HAL offers. */
+    /** Stills get the HAL's strongest processing, as the stock app does; the viewfinder stays cheap. */
     private fun process(builder: CaptureRequest.Builder, lens: Lens, still: Boolean) {
-        fun prefer(key: CaptureRequest.Key<Int>, offered: CameraCharacteristics.Key<IntArray>, vararg modes: Int) {
+        // NOISE_REDUCTION, EDGE, SHADING, HOT_PIXEL, aberration and distortion modes all use FAST = 1, HIGH_QUALITY = 2.
+        fun prefer(key: CaptureRequest.Key<Int>, offered: CameraCharacteristics.Key<IntArray>) {
             val available = lens.characteristics.get(offered) ?: return
-            modes.firstOrNull { it in available }?.let { builder.set(key, it) }
+            val wanted = if (still) intArrayOf(2, 1) else intArrayOf(1)
+            wanted.firstOrNull { it in available }?.let { builder.set(key, it) }
         }
-        val fast = CameraMetadata.NOISE_REDUCTION_MODE_FAST
-        val best = CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY
-        val noise = when {
-            still && params.processing == Processing.NATURAL ->
-                intArrayOf(CameraMetadata.NOISE_REDUCTION_MODE_MINIMAL, fast)
-            still && params.processing == Processing.CLEAN -> intArrayOf(best, fast)
-            else -> intArrayOf(fast)
-        }
-        prefer(CaptureRequest.NOISE_REDUCTION_MODE, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, *noise)
-        // EDGE, SHADING, HOT_PIXEL, aberration and distortion modes share the values FAST = 1, HIGH_QUALITY = 2.
-        val edge = if (still && params.processing == Processing.SHARP) best else fast
-        prefer(CaptureRequest.EDGE_MODE, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edge)
-        val optics = if (still) best else fast
+        prefer(CaptureRequest.NOISE_REDUCTION_MODE, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+        prefer(CaptureRequest.EDGE_MODE, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
         prefer(
             CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
-            CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES, optics,
+            CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES,
         )
-        prefer(CaptureRequest.SHADING_MODE, CameraCharacteristics.SHADING_AVAILABLE_MODES, optics)
-        prefer(CaptureRequest.HOT_PIXEL_MODE, CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES, optics)
+        prefer(CaptureRequest.SHADING_MODE, CameraCharacteristics.SHADING_AVAILABLE_MODES)
+        prefer(CaptureRequest.HOT_PIXEL_MODE, CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES)
         if (Build.VERSION.SDK_INT >= 28) {
-            prefer(CaptureRequest.DISTORTION_CORRECTION_MODE, CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES, optics)
+            prefer(CaptureRequest.DISTORTION_CORRECTION_MODE, CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
         }
     }
 
@@ -477,5 +470,7 @@ class Camera2Controller(
 
     private companion object {
         const val MAX_PREVIEW_EXPOSURE = 100_000_000L
+        // 1/15 s is about the longest handheld shutter without optical stabilisation.
+        const val DIM_LIGHT_FPS = 15
     }
 }

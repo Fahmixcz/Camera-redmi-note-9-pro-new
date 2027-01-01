@@ -28,7 +28,6 @@ import com.fhhmicam.app.camera.Aspect
 import com.fhhmicam.app.camera.ColorProfile
 import com.fhhmicam.app.camera.GridMode
 import com.fhhmicam.app.camera.Lens
-import com.fhhmicam.app.camera.Processing
 import com.fhhmicam.app.camera.VideoSpec
 import com.fhhmicam.app.sensors.StabilizerLevel
 
@@ -74,10 +73,6 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
             }
         }
         Section("Karakter gambar") {
-            Toggle("Tampilan lensa otomatis", prefs.lensLook) { onPrefs(prefs.copy(lensLook = it)) }
-            Choice("Pemrosesan kamera", prefs.processing.label) {
-                onPrefs(prefs.copy(processing = Processing.entries.next(prefs.processing)))
-            }
             Choice("Profil warna", prefs.profile.label) {
                 onPrefs(prefs.copy(profile = ColorProfile.entries.next(prefs.profile)))
             }

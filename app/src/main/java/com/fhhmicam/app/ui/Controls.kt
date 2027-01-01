@@ -215,12 +215,12 @@ fun ControlPanel(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            maxItemsInEachRow = 5,
+            maxItemsInEachRow = 4,
         ) {
             Tool.entries.filter { it.availableIn(state.mode) }.forEach { tool ->
-                Column(Modifier.width(68.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.width(80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box {
-                        ToolButton(tool, state, viewModel, 44, onSettings) {
+                        ToolButton(tool, state, viewModel, 52, onSettings) {
                             onExpand(tool.takeUnless { it == expanded })
                         }
                         // Covers the button while editing so a tap pins instead of toggling.

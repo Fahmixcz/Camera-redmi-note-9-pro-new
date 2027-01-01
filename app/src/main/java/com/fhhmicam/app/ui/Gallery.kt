@@ -1,5 +1,16 @@
 package com.fhhmicam.app.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import kotlinx.coroutines.launch
 import com.fhhmicam.app.R
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -44,7 +55,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -117,7 +127,12 @@ fun Gallery(
             else -> true
         }
     }
-    val shots = matching(filter)
+    // Oldest first with the view parked at the bottom, so the newest shot is nearest the thumb.
+    val shots = matching(filter).asReversed()
+    val grid = rememberLazyGridState()
+    LaunchedEffect(filter, collections, shots.isEmpty()) {
+        if (shots.isNotEmpty()) grid.scrollToItem(shots.lastIndex)
+    }
 
     fun changed(uris: Collection<Uri>, block: (Uri) -> Int) {
         uris.forEach { runCatching { block(it) } }
@@ -161,23 +176,15 @@ fun Gallery(
             )
             return@Column
         }
-        Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Label(if (collections && filter == Filter.ALL) "Koleksi" else filter.label, bold = true, size = 28)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!collections || filter != Filter.ALL) {
-                    Chip(if (selected == null) "Pilih" else "Batal", selected != null) {
-                        selected = if (selected == null) emptySet() else null
-                        confirm = false
-                    }
-                }
-                Chip("Kamera", true, onClose)
-            }
-        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (collections && filter == Filter.ALL) {
-                Collections(Filter.entries.filter { it != Filter.ALL && (it != Filter.TRASH || HAS_TRASH) }, ::matching) { filter = it }
+                Box(Modifier.padding(top = 76.dp)) {
+                    Collections(Filter.entries.filter { it != Filter.ALL && (it != Filter.TRASH || HAS_TRASH) }, ::matching) {
+                        filter = it
+                    }
+                }
             } else {
-                if (all != null && shots.isEmpty()) Label("Belum ada apa-apa di sini", Palette.Dim, Modifier.padding(24.dp))
+                if (all != null && shots.isEmpty()) Label("Belum ada apa-apa di sini", Palette.Dim, Modifier.padding(24.dp, 96.dp))
                 LazyVerticalGrid(
                     GridCells.Fixed(columns),
                     // Spreading or pinching two fingers changes how many tiles fit a row.
@@ -197,18 +204,41 @@ fun Gallery(
                             } while (event.changes.any { it.pressed })
                         }
                     },
+                    state = grid,
+                    contentPadding = PaddingValues(top = 76.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    shots.groupBy { day(it.millis) }.forEach { (date, group) ->
-                        item(span = { GridItemSpan(maxLineSpan) }) { Label(date, modifier = Modifier.padding(12.dp), bold = true, size = 17) }
-                        items(group, key = { it.uri.toString() }) { shot ->
-                            val picked = selected
-                            Tile(shot, shot.uri.toString() in favorites, picked?.contains(shot.uri)) {
-                                if (picked == null) open = shot.uri
-                                else selected = if (shot.uri in picked) picked - shot.uri else picked + shot.uri
-                            }
+                    items(shots, key = { it.uri.toString() }) { shot ->
+                        val picked = selected
+                        Tile(shot, shot.uri.toString() in favorites, picked?.contains(shot.uri)) {
+                            if (picked == null) open = shot.uri
+                            else selected = if (shot.uri in picked) picked - shot.uri else picked + shot.uri
                         }
                     }
+                }
+            }
+            // The title floats over the pictures and follows the date at the top of the screen.
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(LocalTone.current.background, Color.Transparent)))
+                    .padding(16.dp),
+                Arrangement.SpaceBetween, Alignment.Top,
+            ) {
+                Column {
+                    Label(if (collections && filter == Filter.ALL) "Koleksi" else filter.label, bold = true, size = 30)
+                    val first by remember { derivedStateOf { grid.firstVisibleItemIndex } }
+                    if (!collections || filter != Filter.ALL) {
+                        shots.getOrNull(first)?.let { Label(day(it.millis), bold = true, size = 13) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!collections || filter != Filter.ALL) {
+                        Chip(if (selected == null) "Pilih" else "Batal", selected != null) {
+                            selected = if (selected == null) emptySet() else null
+                            confirm = false
+                        }
+                    }
+                    Chip("Kamera", true, onClose)
                 }
             }
         }
@@ -302,21 +332,32 @@ private fun androidx.compose.foundation.layout.ColumnScope.Viewer(
     var info by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // A tap on the photo hides every bar, like the iPhone.
+    var bare by remember { mutableStateOf(false) }
     val shot = shots[pager.currentPage.coerceAtMost(shots.lastIndex)]
     LaunchedEffect(pager.settledPage, shots.size) {
         shots.getOrNull(pager.settledPage)?.let { onShow(it.uri) }
         confirm = false
     }
 
-    Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Chip("Album", true, onBack)
-        Label(SimpleDateFormat("d MMM yyyy · HH.mm", Locale("id")).format(Date(shot.millis)), size = 12)
-        if (shot.live) Chip("Putar Live", true) { onLive(shot.uri) } else Box(Modifier)
+    // The player has its own controls, so a video never hides the bars that lead back.
+    val hidden = bare && !shot.video
+    if (!hidden) Row(Modifier.fillMaxWidth().padding(12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        IconChip(R.drawable.ic_back, "Album", false, onBack)
+        Column(
+            Modifier.glass(CircleShape).padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Label(day(shot.millis), bold = true, size = 13)
+            Label(SimpleDateFormat("HH.mm", Locale.US).format(Date(shot.millis)), size = 11)
+        }
+        if (shot.live) Chip("LIVE ▶", true) { onLive(shot.uri) } else Box(Modifier.size(40.dp))
     }
     HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), userScrollEnabled = !zoomed, key = { shots[it].uri.toString() }) {
         val page = shots[it]
-        if (page.video) Video(page.uri, playing = pager.settledPage == it) else Photo(page.uri) { large -> zoomed = large }
+        if (page.video) Video(page.uri, playing = pager.settledPage == it) else Photo(page.uri, onTap = { bare = !bare }) { large -> zoomed = large }
     }
+    if (hidden) return
     if (info) Details(shot)
     // The filmstrip under the picture, for jumping further than one swipe.
     val strip = rememberLazyListState()
@@ -334,18 +375,33 @@ private fun androidx.compose.foundation.layout.ColumnScope.Viewer(
         val favorite = shot.uri.toString() in favorites
         val type = if (shot.video) "video/mp4" else context.contentResolver.getType(shot.uri) ?: "image/jpeg"
         if (shot.trashed) Chip("Pulihkan", true) { onRestore(shot) }
-        else IconChip(R.drawable.ic_share, "Bagikan", false, { share(context, listOf(shot.uri), type) })
-        IconChip(if (favorite) R.drawable.ic_heart_fill else R.drawable.ic_heart, "Favorit", favorite, {
-            onFavorites(if (favorite) favorites - shot.uri.toString() else favorites + shot.uri.toString())
-        })
-        IconChip(R.drawable.ic_info, "Info", info, { info = !info })
-        IconChip(R.drawable.ic_edit, "Edit", false, {
-            val edit = Intent(Intent.ACTION_EDIT).setDataAndType(shot.uri, type)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            runCatching { context.startActivity(Intent.createChooser(edit, "Edit")) }
-        })
+        else IconChip(R.drawable.ic_share, "Bagikan", false, { share(context, listOf(shot.uri), type) }, size = 48.dp)
+        Row(Modifier.glass(CircleShape).padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BarIcon(if (favorite) R.drawable.ic_heart_fill else R.drawable.ic_heart, "Favorit", favorite) {
+                onFavorites(if (favorite) favorites - shot.uri.toString() else favorites + shot.uri.toString())
+            }
+            BarIcon(R.drawable.ic_info, "Info", info) { info = !info }
+            BarIcon(R.drawable.ic_edit, "Edit", false) {
+                val edit = Intent(Intent.ACTION_EDIT).setDataAndType(shot.uri, type)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                runCatching { context.startActivity(Intent.createChooser(edit, "Edit")) }
+            }
+        }
         if (confirm) Chip("Yakin?", true) { onDelete(shot) }
-        else IconChip(R.drawable.ic_trash, "Hapus", false, { confirm = true })
+        else IconChip(R.drawable.ic_trash, "Hapus", false, { confirm = true }, size = 48.dp)
+    }
+}
+
+@Composable
+private fun BarIcon(icon: Int, description: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painterResource(icon), null, Modifier.size(22.dp),
+            colorFilter = ColorFilter.tint(if (active) LocalStyle.current.accent else LocalTone.current.text),
+        )
     }
 }
 
@@ -361,7 +417,8 @@ private fun share(context: Context, uris: List<Uri>, type: String) {
 }
 
 @Composable
-private fun Photo(uri: Uri, onZoom: (Boolean) -> Unit) {
+private fun Photo(uri: Uri, onTap: () -> Unit, onZoom: (Boolean) -> Unit) {
+    val tap by rememberUpdatedState(onTap)
     val context = LocalContext.current
     val bitmap by produceState<Bitmap?>(null, uri) {
         value = withContext(Dispatchers.IO) {
@@ -377,12 +434,24 @@ private fun Photo(uri: Uri, onZoom: (Boolean) -> Unit) {
     var offset by remember(uri) { mutableStateOf(Offset.Zero) }
     Box(
         Modifier.fillMaxSize().pointerInput(uri) {
+            detectTapGestures(
+                onTap = { tap() },
+                onDoubleTap = {
+                    scale = if (scale > 1f) 1f else 2.5f
+                    offset = Offset.Zero
+                    onZoom(scale > 1f)
+                },
+            )
+        }.pointerInput(uri) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
+                var travel = Offset.Zero
                 do {
                     val event = awaitPointerEvent()
-                    // One finger on an unzoomed photo belongs to the pager.
-                    if (event.changes.count { it.pressed } > 1 || scale > 1f) {
+                    travel += event.calculatePan()
+                    // One finger belongs to the pager until zoomed, and a still one is left for the tap detector.
+                    val dragging = scale > 1f && travel.getDistance() > viewConfiguration.touchSlop
+                    if (event.changes.count { it.pressed } > 1 || dragging) {
                         scale = (scale * event.calculateZoom()).coerceIn(1f, 6f)
                         offset = if (scale == 1f) Offset.Zero else offset + event.calculatePan()
                         onZoom(scale > 1f)
