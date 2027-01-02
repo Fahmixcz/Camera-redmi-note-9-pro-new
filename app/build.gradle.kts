@@ -13,7 +13,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "1.10.0"
+        versionName = "1.11.0"
     }
 
     val keystore = System.getenv("KEYSTORE_FILE")

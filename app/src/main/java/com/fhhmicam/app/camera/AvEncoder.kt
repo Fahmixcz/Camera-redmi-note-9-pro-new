@@ -1,19 +1,23 @@
 package com.fhhmicam.app.camera
 
 import android.annotation.SuppressLint
+import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.media.projection.MediaProjection
 import android.os.Bundle
 import android.view.Surface
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.concurrent.thread
 
 /**
- * H.264 or HEVC + mono AAC. Video frames arrive through [surface]; encoded output is handed to the
+ * H.264 or HEVC + AAC from the microphone ([withMic]), from what the phone is playing ([playback]), or both. Video frames arrive through [surface]; encoded output is handed to the
  * callbacks, which run on two different threads.
  */
 class AvEncoder(
@@ -22,7 +26,8 @@ class AvEncoder(
     fps: Int,
     bitrate: Int,
     hevc: Boolean,
-    withAudio: Boolean,
+    withMic: Boolean,
+    playback: MediaProjection?,
     keyFrameSeconds: Float,
     private val onFormat: (isVideo: Boolean, format: MediaFormat) -> Unit,
     private val onSample: (isVideo: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) -> Unit,
@@ -30,6 +35,10 @@ class AvEncoder(
     private lateinit var video: MediaCodec
     private var audio: MediaCodec? = null
     private var mic: AudioRecord? = null
+    private var device: AudioRecord? = null
+    // Music is stereo; the microphone on its own stays mono.
+    private val channels = if (playback != null) 2 else 1
+    private val voice = ByteBuffer.allocateDirect(AUDIO_CHUNK).order(ByteOrder.nativeOrder())
     lateinit var surface: Surface
         private set
     private val workers = mutableListOf<Thread>()
@@ -50,7 +59,7 @@ class AvEncoder(
             }
             video.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             surface = video.createInputSurface()
-            if (withAudio) prepareAudio()
+            if (withMic || playback != null) prepareAudio(withMic, playback)
         } catch (e: Exception) {
             release()
             throw e
@@ -64,6 +73,7 @@ class AvEncoder(
         audio?.let { codec ->
             codec.start()
             mic?.startRecording()
+            device?.startRecording()
             workers += thread(name = "audio") { encodeAudio(codec) }
         }
     }
@@ -81,26 +91,60 @@ class AvEncoder(
 
     private fun release() {
         runCatching { mic?.release() }
+        runCatching { device?.release() }
         runCatching { audio?.release() }
         if (::video.isInitialized) runCatching { video.release() }
         if (::surface.isInitialized) surface.release()
     }
 
     @SuppressLint("MissingPermission")
-    private fun prepareAudio() {
-        val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        mic = AudioRecord(
-            MediaRecorder.AudioSource.CAMCORDER, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, AUDIO_CHUNK) * 4,
-        )
+    private fun prepareAudio(withMic: Boolean, playback: MediaProjection?) {
+        if (withMic) {
+            mic = AudioRecord(
+                MediaRecorder.AudioSource.CAMCORDER, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, bufferBytes(AudioFormat.CHANNEL_IN_MONO),
+            )
+        }
+        if (playback != null) {
+            val heard = AudioPlaybackCaptureConfiguration.Builder(playback)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                .build()
+            device = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferBytes(AudioFormat.CHANNEL_IN_STEREO))
+                .setAudioPlaybackCaptureConfig(heard)
+                .build()
+        }
         audio = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, channels).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, AUDIO_CHUNK)
+                setInteger(MediaFormat.KEY_BIT_RATE, if (channels == 2) 192_000 else 128_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, AUDIO_CHUNK * channels)
             }
             configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         }
+    }
+
+    private fun bufferBytes(channelMask: Int): Int {
+        val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+        return maxOf(minimum, AUDIO_CHUNK * 2) * 4
+    }
+
+    /** Fills [buffer] with the next chunk of the enabled sources and returns its size in bytes. */
+    private fun capture(buffer: ByteBuffer): Int {
+        val size = minOf(buffer.capacity(), AUDIO_CHUNK * channels)
+        val music = device ?: return mic!!.read(buffer, size).coerceAtLeast(0)
+        val read = music.read(buffer, size).coerceAtLeast(0)
+        val microphone = mic ?: return read
+        mixVoice(buffer, voice, microphone.read(voice, read / 2).coerceAtLeast(0))
+        return read
     }
 
     private fun encodeAudio(codec: MediaCodec) {
@@ -109,10 +153,9 @@ class AvEncoder(
         while (!done) {
             val index = codec.dequeueInputBuffer(10_000)
             if (index >= 0) {
-                val buffer = codec.getInputBuffer(index)!!
-                val read = mic?.read(buffer, minOf(buffer.capacity(), AUDIO_CHUNK))?.coerceAtLeast(0) ?: 0
+                val read = capture(codec.getInputBuffer(index)!!.order(ByteOrder.nativeOrder()))
                 // Video frames are stamped with System.nanoTime(), so audio must share that clock.
-                val timeUs = System.nanoTime() / 1000 - read / 2 * 1_000_000L / SAMPLE_RATE
+                val timeUs = System.nanoTime() / 1000 - read / (2 * channels) * 1_000_000L / SAMPLE_RATE
                 done = !running
                 codec.queueInputBuffer(index, 0, read, timeUs, if (done) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
             }

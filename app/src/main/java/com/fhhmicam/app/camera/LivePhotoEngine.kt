@@ -9,14 +9,14 @@ import java.nio.ByteBuffer
 const val LIVE_HALF_US = 1_500_000L
 
 /** Keeps the last few seconds of encoded preview so a clip can start before the shutter was pressed. */
-class LivePhotoEngine(width: Int, height: Int, withAudio: Boolean) {
+class LivePhotoEngine(width: Int, height: Int, withMic: Boolean) {
     private class Sample(val video: Boolean, val data: ByteArray, val timeUs: Long, val flags: Int)
 
     private val ring = ArrayDeque<Sample>()
     private var videoFormat: MediaFormat? = null
     private var audioFormat: MediaFormat? = null
     private var keyFrameUs = 0L
-    private val encoder = AvEncoder(width, height, 30, 16_000_000, hevc = false, withAudio, 0.5f, ::keep, ::add)
+    private val encoder = AvEncoder(width, height, 30, 16_000_000, hevc = false, withMic, null, 0.5f, ::keep, ::add)
     val surface get() = encoder.surface
 
     init {

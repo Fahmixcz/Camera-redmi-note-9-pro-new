@@ -64,6 +64,7 @@ data class Prefs(
     val videoSpec: VideoSpec = VideoSpec.FHD30,
     val bitrateMbps: Int = 30,
     val hevc: Boolean = false,
+    val micAudio: Boolean = true,
     val stabilize: Boolean = true,
     val stabilizerLevel: StabilizerLevel = StabilizerLevel.NORMAL,
     val rollingShutter: Boolean = true,
@@ -109,6 +110,7 @@ private val MIRROR = booleanPreferencesKey("mirror_front")
 private val VIDEO_SPEC = stringPreferencesKey("video_spec")
 private val BITRATE = intPreferencesKey("bitrate")
 private val HEVC = booleanPreferencesKey("hevc")
+private val MIC_AUDIO = booleanPreferencesKey("mic_audio")
 private val STABILIZE = booleanPreferencesKey("gyro_stabilize")
 private val STAB_LEVEL = stringPreferencesKey("stabilizer_level")
 private val ROLLING = booleanPreferencesKey("rolling_shutter")
@@ -162,6 +164,7 @@ class SettingsStore(private val context: Context) {
             videoSpec = p.enum(VIDEO_SPEC, d.videoSpec),
             bitrateMbps = p[BITRATE] ?: d.bitrateMbps,
             hevc = p[HEVC] ?: d.hevc,
+            micAudio = p[MIC_AUDIO] ?: d.micAudio,
             stabilize = p[STABILIZE] ?: d.stabilize,
             stabilizerLevel = p.enum(STAB_LEVEL, d.stabilizerLevel),
             rollingShutter = p[ROLLING] ?: d.rollingShutter,
@@ -210,6 +213,7 @@ class SettingsStore(private val context: Context) {
             it[VIDEO_SPEC] = prefs.videoSpec.name
             it[BITRATE] = prefs.bitrateMbps
             it[HEVC] = prefs.hevc
+            it[MIC_AUDIO] = prefs.micAudio
             it[STABILIZE] = prefs.stabilize
             it[STAB_LEVEL] = prefs.stabilizerLevel.name
             it[ROLLING] = prefs.rollingShutter

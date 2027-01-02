@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.projection.MediaProjection
 import android.net.Uri
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -40,7 +41,10 @@ class VideoRecorderEngine(private val context: Context) {
         }
     }
 
-    fun start(width: Int, height: Int, fps: Int, bitrate: Int, orientationHint: Int, withAudio: Boolean, hevc: Boolean): Surface {
+    fun start(
+        width: Int, height: Int, fps: Int, bitrate: Int, orientationHint: Int, hevc: Boolean,
+        withMic: Boolean, playback: MediaProjection?,
+    ): Surface {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, "${captureName()}.mp4")
@@ -53,7 +57,7 @@ class VideoRecorderEngine(private val context: Context) {
             file = checkNotNull(resolver.openFileDescriptor(uri, "rw"))
             muxer = MediaMuxer(file.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer.setOrientationHint(orientationHint)
-            encoder = AvEncoder(width, height, fps, bitrate, hevc, withAudio, 1f, ::addTrack, ::write)
+            encoder = AvEncoder(width, height, fps, bitrate, hevc, withMic, playback, 1f, ::addTrack, ::write)
         } catch (e: Exception) {
             release(keep = false)
             throw e

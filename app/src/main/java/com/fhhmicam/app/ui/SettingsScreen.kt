@@ -39,6 +39,7 @@ private val LAPSES = listOf(500, 1000, 2000, 5000, 10_000, 30_000, 60_000)
 @Composable
 fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit) {
     val prefs = state.prefs
+    val deviceAudio = rememberDeviceAudioSwitch()
     Column(
         // The empty click keeps taps from reaching the camera controls underneath.
         Modifier.fillMaxSize().background(LocalTone.current.background).clickable(onClick = {})
@@ -89,6 +90,8 @@ fun SettingsScreen(state: UiState, onPrefs: (Prefs) -> Unit, onClose: () -> Unit
             Toggle("Bingkai film 2.39", prefs.cinemaFrame) { onPrefs(prefs.copy(cinemaFrame = it)) }
         }
         Section("Video") {
+            Toggle("Suara mikrofon", prefs.micAudio) { onPrefs(prefs.copy(micAudio = it)) }
+            Toggle("Suara HP (musik & video)", state.deviceAudio, deviceAudio)
             Choice("Bitrate", "${prefs.bitrateMbps} Mbps") {
                 onPrefs(prefs.copy(bitrateMbps = BITRATES.next(prefs.bitrateMbps)))
             }

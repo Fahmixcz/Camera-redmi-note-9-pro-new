@@ -52,12 +52,15 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when (state.mode) {
-            CaptureMode.VIDEO -> ChipRow {
-                listOf(0, 15, 30, 60).forEach { seconds ->
-                    Chip(if (seconds == 0) "Bebas" else "${seconds}s", state.prefs.videoLimitSeconds == seconds) {
-                        viewModel.setPrefs(state.prefs.copy(videoLimitSeconds = seconds))
+            CaptureMode.VIDEO -> {
+                ChipRow {
+                    listOf(0, 15, 30, 60).forEach { seconds ->
+                        Chip(if (seconds == 0) "Bebas" else "${seconds}s", state.prefs.videoLimitSeconds == seconds) {
+                            viewModel.setPrefs(state.prefs.copy(videoLimitSeconds = seconds))
+                        }
                     }
                 }
+                AudioChips(state, viewModel)
             }
             CaptureMode.TIMELAPSE -> ChipRow {
                 listOf(500, 1000, 2000, 5000, 10_000, 30_000, 60_000).forEach { millis ->
@@ -71,6 +74,7 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
                 Dial("Bukaan", APERTURES.map { "f/$it" }, index) {
                     viewModel.setPrefs(state.prefs.copy(aperture = APERTURES[it]))
                 }
+                if (state.mode == CaptureMode.CINEMA) AudioChips(state, viewModel)
                 if (state.mode == CaptureMode.PORTRAIT) {
                     ChipRow {
                         PortraitLight.entries.forEach {
@@ -109,6 +113,19 @@ fun ModeControls(state: UiState, viewModel: CameraViewModel) {
             CaptureMode.MACRO -> ParamDials(state, viewModel, listOf(Param.FOCUS, Param.EV))
             else -> Unit
         }
+    }
+}
+
+/** The sources are fixed when a recording starts, so the switches are hidden while one runs. */
+@Composable
+private fun AudioChips(state: UiState, viewModel: CameraViewModel) {
+    if (state.recording) return
+    val deviceAudio = rememberDeviceAudioSwitch()
+    ChipRow {
+        Chip("Mikrofon", state.prefs.micAudio) {
+            viewModel.setPrefs(state.prefs.copy(micAudio = !state.prefs.micAudio))
+        }
+        Chip("Suara HP", state.deviceAudio) { deviceAudio(!state.deviceAudio) }
     }
 }
 

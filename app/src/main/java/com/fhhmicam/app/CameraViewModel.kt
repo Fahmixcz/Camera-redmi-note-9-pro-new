@@ -42,6 +42,7 @@ import com.fhhmicam.app.camera.Lens
 import com.fhhmicam.app.camera.LensKind
 import com.fhhmicam.app.camera.Look
 import com.fhhmicam.app.camera.LIVE_HALF_US
+import com.fhhmicam.app.camera.DeviceAudioService
 import com.fhhmicam.app.camera.LivePhotoEngine
 import com.fhhmicam.app.camera.ManualControls
 import com.fhhmicam.app.camera.OutputFormat
@@ -105,6 +106,8 @@ data class UiState(
     val shots: Int = 0,
     val readoutMs: Int? = null,
     val paused: Boolean = false,
+    /** Whether Android has granted the capture of the phone's own sound; it has to be asked again every start. */
+    val deviceAudio: Boolean = false,
 ) {
     val lens get() = lenses.firstOrNull { it.kind == lensKind }
     val recording get() = recordingSeconds != null
@@ -157,7 +160,7 @@ data class UiState(
 private const val PLAYBACK_FPS = 30
 private const val BOOTH_SHOTS = 4
 
-private data class LiveConfig(val preview: Size, val lensId: String, val unmirror: Boolean)
+private data class LiveConfig(val preview: Size, val lensId: String, val unmirror: Boolean, val sound: Boolean)
 
 private data class SessionConfig(val lensId: String, val preview: Size, val still: Size?, val raw: Boolean, val fps: Int)
 
@@ -204,6 +207,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
+            DeviceAudioService.projection.collect { granted -> state.update { it.copy(deviceAudio = granted != null) } }
+        }
+        viewModelScope.launch {
             val stored = settings.load()
             state.update { it.copy(prefs = stored) }
             launch { state.map { it.prefs }.distinctUntilChanged().drop(1).collect(settings::save) }
@@ -230,6 +236,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        DeviceAudioService.stop(context)
         controller.release()
         stabilizer.release()
         sound.release()
@@ -406,7 +413,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         // A QuickTake holds the only encoder surface.
         if (recorder != null) return
         val lens = s.lens ?: return
-        val wanted = LiveConfig(preview, lens.id, lens.isFront && !s.prefs.mirrorFront)
+        val sound = s.prefs.micAudio && microphoneGranted()
+        val wanted = LiveConfig(preview, lens.id, lens.isFront && !s.prefs.mirrorFront, sound)
             .takeIf { s.prefs.live && s.mode == CaptureMode.PHOTO }
         if (wanted == liveConfig) return
         stopLive()
@@ -417,7 +425,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val scale = minOf(1f, 1440f / maxOf(preview.width, preview.height))
         val width = (preview.width * scale).toInt() and 15.inv()
         val height = (preview.height * scale).toInt() and 15.inv()
-        runCatching { LivePhotoEngine(width, height, microphoneGranted()) }
+        runCatching { LivePhotoEngine(width, height, sound) }
             .onSuccess {
                 live = it
                 renderer.startEncoding(it.surface, width, height, wanted.unmirror, 0, 0)
@@ -814,11 +822,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val size = session?.preview ?: return
         val hint = videoHint(lens)
         val silent = s.mode == CaptureMode.SLOMO || s.mode == CaptureMode.TIMELAPSE
-        val withAudio = !silent && microphoneGranted()
+        val audible = !silent && microphoneGranted()
+        val playback = DeviceAudioService.projection.value.takeIf { audible }
         val engine = VideoRecorderEngine(context)
         val fps = if (silent) PLAYBACK_FPS else s.prefs.videoSpec.fps
         runCatching {
-            engine.start(size.width, size.height, fps, s.prefs.bitrateMbps * 1_000_000, hint, withAudio, s.prefs.hevc)
+            engine.start(
+                size.width, size.height, fps, s.prefs.bitrateMbps * 1_000_000, hint, s.prefs.hevc,
+                withMic = audible && s.prefs.micAudio, playback = playback,
+            )
         }.onSuccess { input ->
             recorder = engine
             renderer.startEncoding(
@@ -827,7 +839,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 stepNs = if (silent) 1_000_000_000L / PLAYBACK_FPS else 0,
             )
             if (size.height != s.activeVideoSpec.height) report("Merekam ${size.width}x${size.height}")
-            if (!silent && !withAudio) report("Mikrofon ditolak, merekam tanpa suara")
+            val wanted = s.prefs.micAudio || s.deviceAudio
+            if (!silent && wanted && !audible) report("Mikrofon ditolak, merekam tanpa suara")
             state.update { it.copy(recordingSeconds = 0) }
             recordingClock = viewModelScope.launch {
                 while (true) {
